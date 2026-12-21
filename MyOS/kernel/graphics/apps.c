@@ -87,7 +87,9 @@ static void wait_for_tick(uint64_t target)
 {
     while (timer_get_ticks() < target) {
         if (keyboard_has_input()) return;
+        scheduler_idle_begin();
         __asm__ volatile ("hlt");
+        scheduler_idle_end();
     }
 }
 
