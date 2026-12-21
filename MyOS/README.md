@@ -81,13 +81,17 @@ persistent desktop/window task manager are future work.
 The `feature/ring3-foundation` branch adds user code/data GDT descriptors,
 a 64-bit TSS with a dedicated initial Ring 0 entry stack, a one-way
 `user_mode_enter(rip, rsp)` transition primitive, and a DPL 3 `int 0x80`
-syscall gate. The initial syscall ABI supports terminal output and timer
-queries. `SYS_WRITE` validates that the complete input buffer is mapped in
-user-accessible 4 KiB pages before reading it.
+syscall gate. The syscall ABI supports terminal output, timer queries, terminal clearing,
+and task exit. `SYS_WRITE` validates that the complete input buffer is mapped
+in user-accessible 4 KiB pages before reading it. The `ring3test` shell command
+maps a small code/data/stack set, starts a scheduled task, enters Ring 3, writes
+one line through `int 0x80`, and exits through the syscall dispatcher. The
+scheduler updates TSS.RSP0 when switching between its bootstrap kernel thread
+and task stacks.
 
-This is not yet a usable user-process implementation. No user ELF loader,
-per-process page tables, user task lifecycle, user stack allocator, fault
-recovery, or Snake port exists yet. The TSS currently has one bootstrap Ring 0
-stack; the scheduler does not yet switch TSS.RSP0 per user task. Treat this
-branch as low-level bring-up work, not as a security boundary or a tested
-Ring 3 release.
+This remains bring-up code, not a usable or secure process system. User pages
+are mapped into the kernel's current address space; there are no per-process
+page tables, ELF loader, general user allocator, recoverable user faults,
+complete process lifecycle, or Snake port. The Ring 3 test is intentionally a
+single fixed-address smoke test and has not been verified in QEMU. Do not treat
+this as a security boundary or a tested Ring 3 release.
