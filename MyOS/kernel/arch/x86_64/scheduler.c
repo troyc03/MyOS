@@ -165,7 +165,8 @@ uint64_t scheduler_on_timer(uint64_t saved_stack)
 
     /* Account for the interval that just elapsed. */
     ++cpu_total_ticks;
-    if (current_task != 0 || !kernel_idle_waiting)
+    if (!(current_task == 0 && kernel_idle_waiting) &&
+        tasks[current_task].state != TASK_SLEEPING)
         ++cpu_busy_ticks;
 
     uint64_t now = timer_get_ticks();
