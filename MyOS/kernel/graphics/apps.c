@@ -7,6 +7,8 @@
 #include "drivers/keyboard.h"
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
+#include "arch/x86_64/scheduler.h"
+#include "memory/pmm.h"
 
 static int window_open;
 static const char *active_name;
@@ -86,7 +88,9 @@ static void wait_for_tick(uint64_t target)
 {
     while (timer_get_ticks() < target) {
         if (keyboard_has_input()) return;
+        scheduler_idle_begin();
         __asm__ volatile ("hlt");
+        scheduler_idle_end();
     }
 }
 
@@ -354,6 +358,154 @@ done:
     window_open = 0; active_name = 0;
     terminal_redraw();
 }
+
+
+#define CPU_GRAPH_SAMPLES 32
+#define CPU_GRAPH_INTERVAL 10
+
+static void draw_cpu_graph(const uint8_t samples[CPU_GRAPH_SAMPLES], uint32_t usage)
+{
+    char label[12];
+    uint32_t gx = win_x + 34;
+    uint32_t gy = win_y + 126;
+    uint32_t gw = win_w - 68;
+    uint32_t gh = 132;
+    uint32_t bottom = gy + gh;
+
+    framebuffer_draw_rectangle(gx, gy, gw, gh, COLOR(15, 23, 35));
+
+    for (uint32_t level = 25; level <= 100; level += 25) {
+        uint32_t y = bottom - (gh * level) / 100;
+        framebuffer_draw_rectangle(gx, y, gw, 1, COLOR(48, 61, 78));
+    }
+
+    uint32_t slot_width = gw / CPU_GRAPH_SAMPLES;
+    if (slot_width < 2) slot_width = 2;
+    uint32_t bar_width = slot_width > 3 ? slot_width - 3 : 1;
+
+    for (uint32_t i = 0; i < CPU_GRAPH_SAMPLES; ++i) {
+        uint32_t height = ((uint32_t)samples[i] * gh) / 100;
+        if (height == 0) continue;
+        uint32_t x = gx + i * slot_width + 1;
+        uint32_t y = bottom - height;
+        framebuffer_draw_rectangle(x, y, bar_width, height,
+            samples[i] >= 80 ? RED : GREEN);
+    }
+
+    framebuffer_draw_rectangle(gx, bottom, gw, 1, MUTED);
+    framebuffer_draw_text(gx, gy - 17, "100%", MUTED, 1);
+    framebuffer_draw_text(gx, gy + gh / 2 - 4, "50%", MUTED, 1);
+    framebuffer_draw_text(gx, bottom + 5, "0%", MUTED, 1);
+
+    number_string(usage, label);
+    size_t n = 0;
+    while (label[n]) ++n;
+    label[n++] = '%';
+    label[n] = '\0';
+    framebuffer_draw_rectangle(win_x + win_w - 115, win_y + 110, 90, 14, PANEL);
+    framebuffer_draw_text(win_x + win_w - 110, win_y + 112, label, GREEN, 1);
+}
+
+static void dashboard_draw_stats(void)
+{
+    char value[24];
+    uint64_t uptime = timer_get_uptime();
+    uint64_t total_mb = pmm_get_total_memory() / (1024 * 1024);
+    uint64_t free_mb = pmm_get_free_memory() / (1024 * 1024);
+    size_t tasks = scheduler_get_task_count();
+
+    framebuffer_draw_rectangle(win_x + 22, win_y + 48, win_w - 44, 60, PANEL);
+    framebuffer_draw_text(win_x + 28, win_y + 53, "UPTIME", MUTED, 1);
+    number_string(uptime / 3600, value);
+    framebuffer_draw_text(win_x + 28, win_y + 72, value, WHITE, 1);
+    framebuffer_draw_text(win_x + 28, win_y + 84, "HOURS", MUTED, 1);
+
+    framebuffer_draw_text(win_x + 150, win_y + 53, "MEMORY FREE", MUTED, 1);
+    number_string(free_mb, value);
+    framebuffer_draw_text(win_x + 150, win_y + 72, value, WHITE, 1);
+    framebuffer_draw_text(win_x + 150, win_y + 84, "OF", MUTED, 1);
+    number_string(total_mb, value);
+    framebuffer_draw_text(win_x + 174, win_y + 84, value, MUTED, 1);
+    framebuffer_draw_text(win_x + 205, win_y + 84, "MB", MUTED, 1);
+
+    framebuffer_draw_text(win_x + 330, win_y + 53, "KERNEL TASKS", MUTED, 1);
+    number_string(tasks, value);
+    framebuffer_draw_text(win_x + 330, win_y + 72, value, WHITE, 1);
+}
+
+void apps_launch_dashboard(void)
+{
+    if (!framebuffer_is_available()) return;
+
+    uint8_t samples[CPU_GRAPH_SAMPLES] = {0};
+    uint64_t previous_busy = 0, previous_total = 0;
+    uint64_t last_sample = timer_get_ticks();
+    uint64_t last_stats = last_sample;
+    uint32_t usage = 0;
+    uint8_t old_left = 0;
+
+    scheduler_get_cpu_counters(&previous_busy, &previous_total);
+    window_open = 1;
+    active_name = "dashboard";
+
+    draw_base("MYOS LIVE DASHBOARD");
+    dashboard_draw_stats();
+    framebuffer_draw_text(win_x + 24, win_y + 115,
+                          "CPU USAGE  |  32-SAMPLE HISTORY  |  100 MS", MUTED, 1);
+    draw_cpu_graph(samples, usage);
+    framebuffer_draw_text(win_x + 35, win_y + win_h - 43,
+                          "ESC CLOSE   |   RED BARS: 80-100% LOAD", MUTED, 1);
+    draw_mouse_cursor();
+
+    for (;;) {
+        mouse_state_t mouse;
+        mouse_get_state(&mouse);
+        if (close_clicked(&mouse, old_left)) break;
+        old_left = mouse.left_button;
+
+        while (keyboard_has_input()) {
+            char c = keyboard_read_char();
+            if (c == 27) goto cpu_done;
+        }
+
+        uint64_t now = timer_get_ticks();
+        if (now - last_sample >= CPU_GRAPH_INTERVAL) {
+            uint64_t busy = 0, total = 0;
+            scheduler_get_cpu_counters(&busy, &total);
+
+            uint64_t busy_delta = busy - previous_busy;
+            uint64_t total_delta = total - previous_total;
+            if (total_delta != 0) {
+                usage = (uint32_t)((busy_delta * 100) / total_delta);
+                if (usage > 100) usage = 100;
+            }
+
+            previous_busy = busy;
+            previous_total = total;
+            last_sample = now;
+
+            for (uint32_t i = 1; i < CPU_GRAPH_SAMPLES; ++i)
+                samples[i - 1] = samples[i];
+            samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)usage;
+
+            draw_cpu_graph(samples, usage);
+            if (now - last_stats >= TIMER_FREQUENCY) {
+                dashboard_draw_stats();
+                last_stats = now;
+            }
+            draw_mouse_cursor();
+        }
+
+        wait_for_tick(timer_get_ticks() + 1);
+    }
+
+cpu_done:
+    window_open = 0;
+    active_name = 0;
+    terminal_redraw();
+}
+
+void apps_launch_cpugraph(void) { apps_launch_dashboard(); }
 
 int apps_window_is_open(void) { return window_open; }
 const char *apps_window_name(void) { return active_name ? active_name : "none"; }
