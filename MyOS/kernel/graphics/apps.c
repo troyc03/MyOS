@@ -402,8 +402,8 @@ static void draw_cpu_graph(const uint8_t samples[CPU_GRAPH_SAMPLES], uint32_t us
     while (label[n]) ++n;
     label[n++] = '%';
     label[n] = '\\0';
-    framebuffer_draw_rectangle(win_x + win_w - 115, win_y + 48, 90, 18, PANEL);
-    framebuffer_draw_text(win_x + win_w - 110, win_y + 53, label, GREEN, 2);
+    framebuffer_draw_rectangle(win_x + win_w - 115, win_y + 110, 90, 14, PANEL);
+    framebuffer_draw_text(win_x + win_w - 110, win_y + 112, label, GREEN, 1);
 }
 
 static void dashboard_draw_stats(void)
