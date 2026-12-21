@@ -28,4 +28,9 @@ uint64_t scheduler_on_timer(uint64_t saved_stack);
 size_t scheduler_get_task_count(void);
 int scheduler_get_task_info(size_t index, task_info_t *info);
 
+/* CPU time is measured in PIT ticks; idle ticks are excluded from busy time. */
+void scheduler_idle_begin(void);
+void scheduler_idle_end(void);
+void scheduler_get_cpu_counters(uint64_t *busy_ticks, uint64_t *total_ticks);
+
 #endif
