@@ -5,13 +5,13 @@
 #include "../kernel/terminal/terminal.h"
 #include "../kernel/drivers/timer.h"
 #include "../kernel/memory/vmm.h"
+#include "../kernel/arch/x86_64/scheduler.h"
 
 static int initialized;
 
 void syscall_initialize(void) { initialized = 1; }
 int syscall_is_initialized(void) { return initialized; }
 
-/* Arguments follow the int 0x80 ABI documented in syscall.h. */
 int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
                          uint64_t arg3, uint64_t arg4, uint64_t arg5)
 {
@@ -33,6 +33,9 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
         return (int64_t)timer_get_uptime();
     case SYS_TERMINAL_CLEAR:
         terminal_clear();
+        return 0;
+    case SYS_EXIT:
+        scheduler_exit_current();
         return 0;
     default:
         return -1;
