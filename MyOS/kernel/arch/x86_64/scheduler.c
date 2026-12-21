@@ -26,6 +26,9 @@ static size_t task_slots;
 static size_t current_task;
 static uint32_t next_pid;
 static int scheduler_ready;
+static volatile int kernel_idle_waiting;
+static volatile uint64_t cpu_busy_ticks;
+static volatile uint64_t cpu_total_ticks;
 
 static inline uint64_t irq_save(void)
 {
@@ -86,6 +89,9 @@ void scheduler_initialize(void)
     task_slots = 1;
     current_task = 0;
     next_pid = 1;
+    kernel_idle_waiting = 0;
+    cpu_busy_ticks = 0;
+    cpu_total_ticks = 0;
     scheduler_ready = 1;
     gdt_reset_kernel_stack();
     irq_restore(flags);
@@ -157,6 +163,11 @@ uint64_t scheduler_on_timer(uint64_t saved_stack)
 {
     if (!scheduler_ready) return saved_stack;
 
+    /* Account for the interval that just elapsed. */
+    ++cpu_total_ticks;
+    if (current_task != 0 || !kernel_idle_waiting)
+        ++cpu_busy_ticks;
+
     uint64_t now = timer_get_ticks();
     for (size_t i = 0; i < task_slots; ++i) {
         if (tasks[i].state == TASK_SLEEPING && tasks[i].wake_tick <= now)
@@ -200,4 +211,22 @@ int scheduler_get_task_info(size_t index, task_info_t *info)
     int present = tasks[index].state != TASK_UNUSED;
     irq_restore(flags);
     return present;
+}
+
+void scheduler_idle_begin(void)
+{
+    kernel_idle_waiting = 1;
+}
+
+void scheduler_idle_end(void)
+{
+    kernel_idle_waiting = 0;
+}
+
+void scheduler_get_cpu_counters(uint64_t *busy_ticks, uint64_t *total_ticks)
+{
+    uint64_t flags = irq_save();
+    if (busy_ticks) *busy_ticks = cpu_busy_ticks;
+    if (total_ticks) *total_ticks = cpu_total_ticks;
+    irq_restore(flags);
 }
