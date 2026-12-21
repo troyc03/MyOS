@@ -8,6 +8,7 @@
 #include "drivers/mouse.h"
 #include "drivers/timer.h"
 #include "arch/x86_64/scheduler.h"
+#include "memory/pmm.h"
 
 static int window_open;
 static const char *active_name;
@@ -405,24 +406,52 @@ static void draw_cpu_graph(const uint8_t samples[CPU_GRAPH_SAMPLES], uint32_t us
     framebuffer_draw_text(win_x + win_w - 110, win_y + 53, label, GREEN, 2);
 }
 
-void apps_launch_cpugraph(void)
+static void dashboard_draw_stats(void)
+{
+    char value[24];
+    uint64_t uptime = timer_get_uptime();
+    uint64_t total_mb = pmm_get_total_memory() / (1024 * 1024);
+    uint64_t free_mb = pmm_get_free_memory() / (1024 * 1024);
+    size_t tasks = scheduler_get_task_count();
+
+    framebuffer_draw_rectangle(win_x + 22, win_y + 48, win_w - 44, 60, PANEL);
+    framebuffer_draw_text(win_x + 28, win_y + 53, "UPTIME", MUTED, 1);
+    number_string(uptime / 3600, value);
+    framebuffer_draw_text(win_x + 28, win_y + 72, value, WHITE, 1);
+    framebuffer_draw_text(win_x + 28, win_y + 84, "HOURS", MUTED, 1);
+
+    framebuffer_draw_text(win_x + 150, win_y + 53, "MEMORY FREE", MUTED, 1);
+    number_string(free_mb, value);
+    framebuffer_draw_text(win_x + 150, win_y + 72, value, WHITE, 1);
+    framebuffer_draw_text(win_x + 150, win_y + 84, "OF", MUTED, 1);
+    number_string(total_mb, value);
+    framebuffer_draw_text(win_x + 174, win_y + 84, value, MUTED, 1);
+    framebuffer_draw_text(win_x + 205, win_y + 84, "MB", MUTED, 1);
+
+    framebuffer_draw_text(win_x + 330, win_y + 53, "KERNEL TASKS", MUTED, 1);
+    number_string(tasks, value);
+    framebuffer_draw_text(win_x + 330, win_y + 72, value, WHITE, 1);
+}
+
+void apps_launch_dashboard(void)
 {
     if (!framebuffer_is_available()) return;
 
     uint8_t samples[CPU_GRAPH_SAMPLES] = {0};
     uint64_t previous_busy = 0, previous_total = 0;
     uint64_t last_sample = timer_get_ticks();
+    uint64_t last_stats = last_sample;
     uint32_t usage = 0;
     uint8_t old_left = 0;
 
     scheduler_get_cpu_counters(&previous_busy, &previous_total);
     window_open = 1;
-    active_name = "cpugraph";
+    active_name = "dashboard";
 
-    draw_base("CPU USAGE MONITOR");
-    framebuffer_draw_text(win_x + 24, win_y + 52, "TOTAL CPU LOAD", MUTED, 1);
-    framebuffer_draw_text(win_x + 24, win_y + 91,
-                          "RECENT HISTORY  |  100 MS SAMPLE INTERVAL", MUTED, 1);
+    draw_base("MYOS LIVE DASHBOARD");
+    dashboard_draw_stats();
+    framebuffer_draw_text(win_x + 24, win_y + 115,
+                          "CPU USAGE  |  32-SAMPLE HISTORY  |  100 MS", MUTED, 1);
     draw_cpu_graph(samples, usage);
     framebuffer_draw_text(win_x + 35, win_y + win_h - 43,
                           "ESC CLOSE   |   RED BARS: 80-100% LOAD", MUTED, 1);
@@ -460,6 +489,10 @@ void apps_launch_cpugraph(void)
             samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)usage;
 
             draw_cpu_graph(samples, usage);
+            if (now - last_stats >= TIMER_FREQUENCY) {
+                dashboard_draw_stats();
+                last_stats = now;
+            }
             draw_mouse_cursor();
         }
 
@@ -471,6 +504,8 @@ cpu_done:
     active_name = 0;
     terminal_redraw();
 }
+
+void apps_launch_cpugraph(void) { apps_launch_dashboard(); }
 
 int apps_window_is_open(void) { return window_open; }
 const char *apps_window_name(void) { return active_name ? active_name : "none"; }
