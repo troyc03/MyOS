@@ -1,22 +1,18 @@
-
 BITS 64
 
 global gdt_load
-
-
-; Load the Interrupt Descriptor Table
-BITS 64
-
+global tss_load
 global idt_load
 
+; Load the Interrupt Descriptor Table.
 idt_load:
     lidt [rdi]
     ret
 
+; Load the GDT and reload the active kernel segment registers.
 gdt_load:
     lgdt [rdi]
 
-    ; Reload data segment registers.
     mov ax, 0x10
     mov ds, ax
     mov es, ax
@@ -24,13 +20,19 @@ gdt_load:
     mov fs, ax
     mov gs, ax
 
-    ; Reload CS using a far return.
     push qword 0x08
     lea rax, [rel .reload_cs]
     push rax
     retfq
 
 .reload_cs:
+    ret
+
+; Load the 64-bit TSS selector into TR.
+; SysV AMD64 passes the uint16_t selector in DI.
+tss_load:
+    mov ax, di
+    ltr ax
     ret
 
 section .note.GNU-stack noalloc noexec nowrite progbits
