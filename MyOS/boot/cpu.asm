@@ -35,12 +35,11 @@ user_mode_enter:
     mov ax, 0x1B
     mov ds, ax
     mov es, ax
+    mov fs, ax
+    mov gs, ax
     push qword 0x1B
     push rsi
-    pushfq
-    pop rax
-    or rax, 0x200
-    push rax
+    push qword 0x202       ; reserved bit 1 + IF, with IOPL/NT/VM clear
     push qword 0x23
     push rdi
     iretq
