@@ -120,6 +120,7 @@ static void command_help(void)
     terminal_writeline("  neofetch - Display MyOS system information and logo");
     terminal_writeline("  snake    - Open the Snake game window");
     terminal_writeline("  stopwatch - Open the stopwatch window");
+    terminal_writeline("  cpugraph  - Open the live CPU usage graph");
     terminal_writeline("  windows  - List graphical application windows");
     terminal_writeline("  whoami   - Show the current user");
     terminal_writeline("  reboot   - Reboot the system");
@@ -609,6 +610,14 @@ void shell_execute(const char *command)
             apps_launch_stopwatch();
     }
 
+    else if (string_equals(command, "cpugraph"))
+    {
+        if (!framebuffer_is_available())
+            terminal_writeline("CPU graph requires a framebuffer.");
+        else
+            apps_launch_cpugraph();
+    }
+
     else if (string_equals(command, "windows"))
     {
         terminal_write("Open graphical window: ");
@@ -655,8 +664,11 @@ static void shell_wait_for_event(void)
 {
     __asm__ volatile ("cli" ::: "memory");
 
-    if (!keyboard_has_input())
+    if (!keyboard_has_input()) {
+        scheduler_idle_begin();
         __asm__ volatile ("sti; hlt" ::: "memory");
+        scheduler_idle_end();
+    }
     else
         __asm__ volatile ("sti" ::: "memory");
 }
