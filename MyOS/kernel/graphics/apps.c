@@ -440,6 +440,7 @@ void apps_launch_dashboard(void)
     uint64_t last_stats = last_sample;
     uint16_t usage_tenths = 0;
     uint8_t old_left = 0;
+    uint8_t sample_indicator = 0;
 
     scheduler_get_cpu_counters(&previous_busy, &previous_total);
     window_open = 1;
@@ -499,10 +500,15 @@ void apps_launch_dashboard(void)
             memory_samples[CPU_GRAPH_SAMPLES - 1] = memory_usage_tenths;
 
             framebuffer_draw_rectangle(win_x + 18, win_y + 112, win_w - 36, win_h - 172, PANEL);
+            framebuffer_draw_rectangle(win_x + win_w - 88, win_y + 10, 48, 14, TITLE);
+            framebuffer_draw_rectangle(win_x + win_w - 83, win_y + 15, 5, 5,
+                                       sample_indicator ? GREEN : MUTED);
+            framebuffer_draw_text(win_x + win_w - 74, win_y + 13, "LIVE", WHITE, 1);
+            sample_indicator ^= 1;
             framebuffer_draw_text(win_x + 24, win_y + 115, "CPU USAGE", MUTED, 1);
-            draw_history_graph(cpu_samples, usage, win_y + 143, 65, GREEN);
+            draw_history_graph(cpu_samples, usage_tenths, win_y + 143, 65, GREEN);
             framebuffer_draw_text(win_x + 24, win_y + 224, "PHYSICAL MEMORY USED", MUTED, 1);
-            draw_history_graph(memory_samples, memory_usage, win_y + 252, 65, ACCENT);
+            draw_history_graph(memory_samples, memory_usage_tenths, win_y + 252, 65, ACCENT);
             if (now - last_stats >= TIMER_FREQUENCY) {
                 dashboard_draw_stats();
                 last_stats = now;
