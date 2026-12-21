@@ -23,6 +23,7 @@ typedef struct {
 void scheduler_initialize(void);
 int scheduler_start_task(const char *name, task_entry_t entry, void *argument);
 void scheduler_sleep(uint64_t ticks);
+void scheduler_exit_current(void);
 uint64_t scheduler_on_timer(uint64_t saved_stack);
 size_t scheduler_get_task_count(void);
 int scheduler_get_task_info(size_t index, task_info_t *info);
