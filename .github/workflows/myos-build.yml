@@ -1,0 +1,54 @@
+name: MyOS build and QEMU smoke test
+
+on:
+  push:
+    branches:
+      - feature/cpu-usage-graph
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-boot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential nasm grub-pc-bin grub-common xorriso qemu-system-x86
+
+      - name: Build bootable ISO and verify Multiboot2
+        run: |
+          make -C MyOS clean all check
+
+      - name: Boot ISO in QEMU
+        shell: bash
+        run: |
+          set +e
+          timeout --signal=TERM 15s qemu-system-x86_64 \
+            -machine accel=tcg -m 512M \
+            -cdrom MyOS/build/myos.iso -boot d \
+            -display none -serial none -monitor none \
+            -no-reboot -no-shutdown
+          status=$?
+          if [ "$status" -ne 124 ]; then
+            echo "QEMU exited before the 15-second boot smoke-test window (status $status)."
+            exit 1
+          fi
+          echo "QEMU remained running for 15 seconds."
+
+      - name: Upload bootable ISO
+        uses: actions/upload-artifact@v4
+        with:
+          name: myos-bootable-iso
+          path: MyOS/build/myos.iso
+          if-no-files-found: error
+          retention-days: 14

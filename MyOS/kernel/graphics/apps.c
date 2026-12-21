@@ -363,17 +363,18 @@ done:
 #define CPU_GRAPH_SAMPLES 32
 #define CPU_GRAPH_INTERVAL 10
 
-static void draw_cpu_graph(const uint8_t samples[CPU_GRAPH_SAMPLES], uint32_t usage)
+static void draw_history_graph(const uint8_t samples[CPU_GRAPH_SAMPLES],
+                               uint32_t percentage, uint32_t graph_y,
+                               uint32_t graph_height, uint32_t bar_color)
 {
     char label[12];
     uint32_t gx = win_x + 34;
-    uint32_t gy = win_y + 126;
+    uint32_t gy = graph_y;
     uint32_t gw = win_w - 68;
-    uint32_t gh = 132;
+    uint32_t gh = graph_height;
     uint32_t bottom = gy + gh;
 
     framebuffer_draw_rectangle(gx, gy, gw, gh, COLOR(15, 23, 35));
-
     for (uint32_t level = 25; level <= 100; level += 25) {
         uint32_t y = bottom - (gh * level) / 100;
         framebuffer_draw_rectangle(gx, y, gw, 1, COLOR(48, 61, 78));
@@ -382,28 +383,26 @@ static void draw_cpu_graph(const uint8_t samples[CPU_GRAPH_SAMPLES], uint32_t us
     uint32_t slot_width = gw / CPU_GRAPH_SAMPLES;
     if (slot_width < 2) slot_width = 2;
     uint32_t bar_width = slot_width > 3 ? slot_width - 3 : 1;
-
     for (uint32_t i = 0; i < CPU_GRAPH_SAMPLES; ++i) {
         uint32_t height = ((uint32_t)samples[i] * gh) / 100;
         if (height == 0) continue;
         uint32_t x = gx + i * slot_width + 1;
         uint32_t y = bottom - height;
         framebuffer_draw_rectangle(x, y, bar_width, height,
-            samples[i] >= 80 ? RED : GREEN);
+            samples[i] >= 80 ? RED : bar_color);
     }
 
     framebuffer_draw_rectangle(gx, bottom, gw, 1, MUTED);
-    framebuffer_draw_text(gx, gy - 17, "100%", MUTED, 1);
+    framebuffer_draw_text(gx, gy - 12, "100%", MUTED, 1);
     framebuffer_draw_text(gx, gy + gh / 2 - 4, "50%", MUTED, 1);
-    framebuffer_draw_text(gx, bottom + 5, "0%", MUTED, 1);
-
-    number_string(usage, label);
+    framebuffer_draw_text(gx, bottom + 2, "0%", MUTED, 1);
+    number_string(percentage, label);
     size_t n = 0;
     while (label[n]) ++n;
     label[n++] = '%';
     label[n] = '\0';
-    framebuffer_draw_rectangle(win_x + win_w - 115, win_y + 110, 90, 14, PANEL);
-    framebuffer_draw_text(win_x + win_w - 110, win_y + 112, label, GREEN, 1);
+    framebuffer_draw_rectangle(win_x + win_w - 65, gy - 14, 42, 12, PANEL);
+    framebuffer_draw_text(win_x + win_w - 62, gy - 13, label, bar_color, 1);
 }
 
 static void dashboard_draw_stats(void)
@@ -437,7 +436,8 @@ void apps_launch_dashboard(void)
 {
     if (!framebuffer_is_available()) return;
 
-    uint8_t samples[CPU_GRAPH_SAMPLES] = {0};
+    uint8_t cpu_samples[CPU_GRAPH_SAMPLES] = {0};
+    uint8_t memory_samples[CPU_GRAPH_SAMPLES] = {0};
     uint64_t previous_busy = 0, previous_total = 0;
     uint64_t last_sample = timer_get_ticks();
     uint64_t last_stats = last_sample;
@@ -450,9 +450,14 @@ void apps_launch_dashboard(void)
 
     draw_base("MYOS LIVE DASHBOARD");
     dashboard_draw_stats();
-    framebuffer_draw_text(win_x + 24, win_y + 115,
-                          "CPU USAGE  |  32-SAMPLE HISTORY  |  100 MS", MUTED, 1);
-    draw_cpu_graph(samples, usage);
+    uint64_t mem_total = pmm_get_total_memory();
+    uint64_t mem_free = pmm_get_free_memory();
+    uint32_t memory_usage = mem_total ? (uint32_t)(((mem_total - mem_free) * 100) / mem_total) : 0;
+    if (memory_usage > 100) memory_usage = 100;
+    framebuffer_draw_text(win_x + 24, win_y + 115, "CPU USAGE", MUTED, 1);
+    draw_history_graph(cpu_samples, usage, win_y + 143, 65, GREEN);
+    framebuffer_draw_text(win_x + 24, win_y + 224, "PHYSICAL MEMORY USED", MUTED, 1);
+    draw_history_graph(memory_samples, memory_usage, win_y + 252, 65, ACCENT);
     framebuffer_draw_text(win_x + 35, win_y + win_h - 43,
                           "ESC CLOSE   |   RED BARS: 80-100% LOAD", MUTED, 1);
     draw_mouse_cursor();
@@ -484,11 +489,23 @@ void apps_launch_dashboard(void)
             previous_total = total;
             last_sample = now;
 
-            for (uint32_t i = 1; i < CPU_GRAPH_SAMPLES; ++i)
-                samples[i - 1] = samples[i];
-            samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)usage;
+            mem_total = pmm_get_total_memory();
+            mem_free = pmm_get_free_memory();
+            memory_usage = mem_total ? (uint32_t)(((mem_total - mem_free) * 100) / mem_total) : 0;
+            if (memory_usage > 100) memory_usage = 100;
 
-            draw_cpu_graph(samples, usage);
+            for (uint32_t i = 1; i < CPU_GRAPH_SAMPLES; ++i) {
+                cpu_samples[i - 1] = cpu_samples[i];
+                memory_samples[i - 1] = memory_samples[i];
+            }
+            cpu_samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)usage;
+            memory_samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)memory_usage;
+
+            framebuffer_draw_rectangle(win_x + 18, win_y + 112, win_w - 36, win_h - 172, PANEL);
+            framebuffer_draw_text(win_x + 24, win_y + 115, "CPU USAGE", MUTED, 1);
+            draw_history_graph(cpu_samples, usage, win_y + 143, 65, GREEN);
+            framebuffer_draw_text(win_x + 24, win_y + 224, "PHYSICAL MEMORY USED", MUTED, 1);
+            draw_history_graph(memory_samples, memory_usage, win_y + 252, 65, ACCENT);
             if (now - last_stats >= TIMER_FREQUENCY) {
                 dashboard_draw_stats();
                 last_stats = now;
