@@ -76,3 +76,18 @@ addresses can be accessed. Physical page allocation remains limited to its
 existing managed range. Multiple simultaneously interactive windows and a
 persistent desktop/window task manager are future work.
 
+## Initial Ring 3 groundwork
+
+The `feature/ring3-foundation` branch adds user code/data GDT descriptors,
+a 64-bit TSS with a dedicated initial Ring 0 entry stack, a one-way
+`user_mode_enter(rip, rsp)` transition primitive, and a DPL 3 `int 0x80`
+syscall gate. The initial syscall ABI supports terminal output and timer
+queries. `SYS_WRITE` validates that the complete input buffer is mapped in
+user-accessible 4 KiB pages before reading it.
+
+This is not yet a usable user-process implementation. No user ELF loader,
+per-process page tables, user task lifecycle, user stack allocator, fault
+recovery, or Snake port exists yet. The TSS currently has one bootstrap Ring 0
+stack; the scheduler does not yet switch TSS.RSP0 per user task. Treat this
+branch as low-level bring-up work, not as a security boundary or a tested
+Ring 3 release.
