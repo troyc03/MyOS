@@ -1,0 +1,31 @@
+#ifndef SCHEDULER_H
+#define SCHEDULER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef void (*task_entry_t)(void *argument);
+
+typedef enum {
+    TASK_UNUSED = 0,
+    TASK_READY,
+    TASK_RUNNING,
+    TASK_SLEEPING,
+    TASK_DEAD
+} task_state_t;
+
+typedef struct {
+    uint32_t pid;
+    task_state_t state;
+    char name[16];
+} task_info_t;
+
+void scheduler_initialize(void);
+int scheduler_start_task(const char *name, task_entry_t entry, void *argument);
+void scheduler_sleep(uint64_t ticks);
+void scheduler_exit_current(void);
+uint64_t scheduler_on_timer(uint64_t saved_stack);
+size_t scheduler_get_task_count(void);
+int scheduler_get_task_info(size_t index, task_info_t *info);
+
+#endif
