@@ -3,7 +3,6 @@
 
 #include "interrupts.h"
 #include "pic.h"
-#include "scheduler.h"
 
 #include "drivers/timer.h"
 #include "drivers/keyboard.h"
@@ -16,7 +15,7 @@ uint64_t interrupt_dispatch(uint64_t vector, uint64_t saved_stack)
         case 32:
             timer_interrupt_handler();
             pic_send_eoi(0);
-            return scheduler_on_timer(saved_stack);
+            return saved_stack;
 
         case 33:
             keyboard_interrupt_handler();
