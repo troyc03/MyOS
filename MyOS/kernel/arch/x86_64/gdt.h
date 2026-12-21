@@ -11,11 +11,7 @@
 
 void gdt_initialize(void);
 void gdt_set_kernel_stack(uint64_t stack_top);
-
-/*
- * Enter Ring 3 at user_rip with user_rsp. Both addresses must already be
- * mapped as user-accessible pages. This primitive does not return.
- */
+void gdt_reset_kernel_stack(void);
 void user_mode_enter(uint64_t user_rip, uint64_t user_rsp);
 
 #endif
