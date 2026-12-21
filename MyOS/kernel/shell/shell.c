@@ -14,6 +14,7 @@
 #include "memory/pmm.h"
 #include "arch/x86_64/scheduler.h"
 #include "arch/x86_64/schedtest.h"
+#include "ring3_test.h"
 
 #define INPUT_BUFFER_SIZE 128
 
@@ -116,6 +117,7 @@ static void command_help(void)
     terminal_writeline("  threads  - List kernel tasks");
     terminal_writeline("  schedtest - Start three scheduler test workers");
     terminal_writeline("  schedreport - Show scheduler worker counters");
+    terminal_writeline("  ring3test - Run a minimal Ring 3 syscall test");
     terminal_writeline("  sysinfo  - Display a detailed system summary");
     terminal_writeline("  neofetch - Display MyOS system information and logo");
     terminal_writeline("  snake    - Open the Snake game window");
@@ -583,6 +585,14 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "schedreport"))
         command_schedreport();
+
+    else if (string_equals(command, "ring3test"))
+    {
+        int result = ring3_test_start();
+        if (result > 0) terminal_writeline("Ring 3 test task created.");
+        else if (result == 0) terminal_writeline("Ring 3 test has already been started.");
+        else terminal_writeline("Ring 3 test setup failed; check PMM/VMM availability.");
+    }
 
     else if (string_equals(command, "pmm"))
         command_pmm();
