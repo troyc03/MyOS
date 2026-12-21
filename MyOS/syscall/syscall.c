@@ -58,7 +58,11 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
         scheduler_exit_current();
         return 0;
     case SYS_SLEEP:
-        if (arg1 > 0 && arg1 <= 3600000) scheduler_sleep(arg1);
+        if (arg1 > 0 && arg1 <= 3600000) {
+            /* int 0x80 is an interrupt gate, so IF is clear on entry. */
+            __asm__ volatile ("sti" ::: "memory");
+            scheduler_sleep(arg1);
+        }
         return 0;
     case SYS_KEY_POLL:
         if (!keyboard_has_input()) return -1;
@@ -98,7 +102,6 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
             *(const user_text_request_t *)(uintptr_t)arg1;
         if (!request.text || request.length == 0 || request.length > 256 ||
             request.scale == 0 || request.scale > 8 ||
-            request.x > UINT32_MAX || request.y > UINT32_MAX ||
             !user_range((uint64_t)(uintptr_t)request.text, (size_t)request.length))
             return -1;
         char text[257];
