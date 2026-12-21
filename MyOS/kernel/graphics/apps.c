@@ -501,7 +501,7 @@ void apps_launch_dashboard(void)
             cpu_samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)usage;
             memory_samples[CPU_GRAPH_SAMPLES - 1] = (uint8_t)memory_usage;
 
-            framebuffer_draw_rectangle(win_x + 18, win_y + 112, win_w - 36, win_h - 150, PANEL);
+            framebuffer_draw_rectangle(win_x + 18, win_y + 112, win_w - 36, win_h - 172, PANEL);
             framebuffer_draw_text(win_x + 24, win_y + 115, "CPU USAGE", MUTED, 1);
             draw_history_graph(cpu_samples, usage, win_y + 143, 65, GREEN);
             framebuffer_draw_text(win_x + 24, win_y + 224, "PHYSICAL MEMORY USED", MUTED, 1);
