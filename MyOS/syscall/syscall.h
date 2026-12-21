@@ -3,17 +3,12 @@
 
 #include <stdint.h>
 
-/*
- * User ABI for int 0x80:
- *   RAX = syscall number
- *   RDI, RSI, RDX, R10, R8 = arguments 1..5
- *   RAX = signed result
- */
 enum syscall_number {
-    SYS_WRITE = 1,       /* arg1: user pointer, arg2: byte length */
+    SYS_WRITE = 1,
     SYS_GET_TICKS = 2,
     SYS_GET_UPTIME = 3,
-    SYS_TERMINAL_CLEAR = 4
+    SYS_TERMINAL_CLEAR = 4,
+    SYS_EXIT = 5
 };
 
 void syscall_initialize(void);
