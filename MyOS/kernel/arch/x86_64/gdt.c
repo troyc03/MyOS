@@ -24,6 +24,11 @@ static uint8_t ring0_entry_stack[RING0_STACK_SIZE] __attribute__((aligned(16)));
 extern void gdt_load(uint64_t pointer);
 extern void tss_load(uint16_t selector);
 
+static uint64_t bootstrap_stack_top(void)
+{
+    return ((uint64_t)(uintptr_t)&ring0_entry_stack[sizeof(ring0_entry_stack)]) & ~0xFULL;
+}
+
 static void gdt_set_tss_descriptor(uint64_t base, uint32_t limit)
 {
     const uint64_t access = 0x89;
@@ -38,13 +43,13 @@ static void gdt_set_tss_descriptor(uint64_t base, uint32_t limit)
 void gdt_initialize(void)
 {
     for (unsigned i = 0; i < GDT_ENTRIES; ++i) gdt[i] = 0;
-    gdt[1] = 0x00AF9A000000FFFFULL; /* 0x08: kernel code */
-    gdt[2] = 0x00CF92000000FFFFULL; /* 0x10: kernel data */
-    gdt[3] = 0x00CFF2000000FFFFULL; /* 0x18: user data, RPL 3 => 0x1B */
-    gdt[4] = 0x00AFFA000000FFFFULL; /* 0x20: user code, RPL 3 => 0x23 */
+    gdt[1] = 0x00AF9A000000FFFFULL;
+    gdt[2] = 0x00CF92000000FFFFULL;
+    gdt[3] = 0x00CFF2000000FFFFULL;
+    gdt[4] = 0x00AFFA000000FFFFULL;
 
     for (unsigned i = 0; i < sizeof(tss); ++i) ((uint8_t *)&tss)[i] = 0;
-    tss.rsp0 = ((uint64_t)(uintptr_t)&ring0_entry_stack[sizeof(ring0_entry_stack)]) & ~0xFULL;
+    tss.rsp0 = bootstrap_stack_top();
     tss.iomap_base = sizeof(tss);
     gdt_set_tss_descriptor((uint64_t)(uintptr_t)&tss, sizeof(tss) - 1);
 
@@ -57,4 +62,9 @@ void gdt_initialize(void)
 void gdt_set_kernel_stack(uint64_t stack_top)
 {
     tss.rsp0 = stack_top & ~0xFULL;
+}
+
+void gdt_reset_kernel_stack(void)
+{
+    tss.rsp0 = bootstrap_stack_top();
 }
