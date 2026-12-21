@@ -120,7 +120,7 @@ static void command_help(void)
     terminal_writeline("  neofetch - Display MyOS system information and logo");
     terminal_writeline("  snake    - Open the Snake game window");
     terminal_writeline("  stopwatch - Open the stopwatch window");
-    terminal_writeline("  cpugraph  - Open the live CPU usage graph");
+    terminal_writeline("  dashboard - Open the live system dashboard");
     terminal_writeline("  windows  - List graphical application windows");
     terminal_writeline("  whoami   - Show the current user");
     terminal_writeline("  reboot   - Reboot the system");
@@ -610,12 +610,12 @@ void shell_execute(const char *command)
             apps_launch_stopwatch();
     }
 
-    else if (string_equals(command, "cpugraph"))
+    else if (string_equals(command, "dashboard") || string_equals(command, "cpugraph"))
     {
         if (!framebuffer_is_available())
-            terminal_writeline("CPU graph requires a framebuffer.");
+            terminal_writeline("Dashboard requires a framebuffer.");
         else
-            apps_launch_cpugraph();
+            apps_launch_dashboard();
     }
 
     else if (string_equals(command, "windows"))
