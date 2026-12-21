@@ -20,23 +20,12 @@
 #include "arch/x86_64/idt.h"
 #include "arch/x86_64/pic.h"
 #include "arch/x86_64/interrupts.h"
-#include "arch/x86_64/scheduler.h"
 
 #include "lib/printf.h"
 #include "lib/string.h"
 
 #define MULTIBOOT2_BOOTLOADER_MAGIC 0x36D76289
 
-static volatile uint64_t background_work_count;
-
-static void background_worker(void *argument)
-{
-    (void)argument;
-    for (;;) {
-        ++background_work_count;
-        scheduler_sleep(TIMER_FREQUENCY);
-    }
-}
 
 void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info)
 {
@@ -131,12 +120,8 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info)
     timer_initialize();
     terminal_writeline("[OK] Timer initialized.");
 
-    /* Start the preemptive kernel scheduler before enabling IRQs. */
-    scheduler_initialize();
-    if (scheduler_start_task("worker", background_worker, 0) >= 0)
-        terminal_writeline("[OK] Scheduler initialized; worker task created.");
-    else
-        terminal_writeline("[WARNING] Scheduler worker creation failed.");
+    /* Scheduler is intentionally disabled during Ring 3 bring-up. */
+    terminal_writeline("[INFO] Scheduler disabled; running single-task kernel.");
 
     /* Initialize keyboard. */
     keyboard_initialize();
