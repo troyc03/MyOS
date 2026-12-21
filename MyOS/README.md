@@ -54,8 +54,7 @@ A fixed-size, single-CPU round-robin kernel scheduler is also included. Timer
 interrupts save the interrupted register frame and may resume another task.
 Kernel tasks use statically reserved 16 KiB stacks; `scheduler_sleep()` blocks
 a task for a number of PIT ticks. The `threads` shell command lists task IDs,
-states, and names. This is kernel-thread scheduling only: user mode, process
-address spaces, isolation, and inter-process communication are not implemented.
+states, and names. The scheduler still schedules kernel tasks; it does not yet provide per-process address spaces or isolation.
 
 ## Graphical applications
 
@@ -76,3 +75,27 @@ addresses can be accessed. Physical page allocation remains limited to its
 existing managed range. Multiple simultaneously interactive windows and a
 persistent desktop/window task manager are future work.
 
+## Initial Ring 3 groundwork
+
+The `feature/ring3-foundation` branch adds user code/data GDT descriptors,
+a 64-bit TSS with a dedicated initial Ring 0 entry stack, a one-way
+`user_mode_enter(rip, rsp)` transition primitive, and a DPL 3 `int 0x80`
+syscall gate. The syscall ABI supports terminal output, timer queries, terminal clearing,
+task exit, sleeping, non-blocking keyboard polling, mouse-state reads, and
+framebuffer information/clear/rectangle/text operations. User pointers are
+checked against user-accessible 4 KiB mappings before the kernel reads or writes
+them. `MyOS/user/include/myos.h` provides the matching C wrappers and data
+structures for future user applications. The `ring3test` shell command
+maps a small code/data/stack set, starts a scheduled task, enters Ring 3, writes
+one line through `int 0x80`, and exits through the syscall dispatcher. The
+scheduler updates TSS.RSP0 when switching between its bootstrap kernel thread
+and task stacks.
+
+This remains bring-up code, not a usable or secure process system. User pages
+are mapped into the kernel's current address space; there are no per-process
+page tables, ELF loader, general user allocator, recoverable user faults, or
+complete process lifecycle. Snake and Stopwatch are still kernel applications:
+they have not yet been rebuilt as Ring 3 programs or launched through a user
+process loader. The Ring 3 test is intentionally a single fixed-address smoke
+test and has not been verified in QEMU. Do not treat this as a security
+boundary or a tested Ring 3 release.

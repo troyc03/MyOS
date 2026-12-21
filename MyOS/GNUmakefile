@@ -51,6 +51,7 @@ OBJECTS = \
 	build/interrupts.o \
 	build/scheduler.o \
 	build/schedtest.o \
+	build/ring3_test.o \
 	build/pic.o
 
 .PHONY: all check run clean
@@ -107,6 +108,8 @@ build/interrupts.o: kernel/arch/x86_64/interrupts.c | build
 build/scheduler.o: kernel/arch/x86_64/scheduler.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/schedtest.o: kernel/arch/x86_64/schedtest.c | build
+	$(CC) $(CFLAGS) -c $< -o $@
+build/ring3_test.o: kernel/ring3_test.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/pic.o: kernel/arch/x86_64/pic.c | build
 	$(CC) $(CFLAGS) -c $< -o $@

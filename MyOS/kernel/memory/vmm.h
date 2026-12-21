@@ -2,6 +2,7 @@
 #define VMM_H
 
 #include <stdint.h>
+#include <stddef.h>
 
 #define VMM_PRESENT  0x001ULL
 #define VMM_WRITABLE 0x002ULL
@@ -15,5 +16,6 @@ void vmm_initialize(void);
 int vmm_map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags);
 void vmm_unmap_page(uint64_t virtual_address);
 uint64_t vmm_get_physical_address(uint64_t virtual_address);
+int vmm_user_range_valid(uint64_t address, size_t length);
 
 #endif

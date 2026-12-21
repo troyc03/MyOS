@@ -3,11 +3,11 @@
 
 #include "scheduler.h"
 #include "drivers/timer.h"
+#include "gdt.h"
 
 #define MAX_TASKS 16
 #define TASK_STACK_SIZE 16384
 #define KERNEL_CS 0x08
-#define KERNEL_DS 0x10
 #define INITIAL_RFLAGS 0x202
 
 struct task {
@@ -40,6 +40,11 @@ static inline void irq_restore(uint64_t flags)
         __asm__ volatile ("sti" ::: "memory");
 }
 
+static uint64_t task_stack_top(size_t slot)
+{
+    return ((uint64_t)(uintptr_t)&task_stacks[slot][TASK_STACK_SIZE]) & ~0xFULL;
+}
+
 static void copy_name(char dst[16], const char *src)
 {
     size_t i = 0;
@@ -56,11 +61,10 @@ static void task_trampoline(void)
     void *argument = task->argument;
     entry(argument);
 
-    /* A returned task is retired on the next timer interrupt. */
     uint64_t flags = irq_save();
     task->state = TASK_DEAD;
     irq_restore(flags);
-    for (;;) __asm__ volatile ("hlt");
+    for (;;) __asm__ volatile ("sti; hlt" ::: "memory");
 }
 
 void scheduler_initialize(void)
@@ -76,7 +80,6 @@ void scheduler_initialize(void)
         tasks[i].name[0] = '\0';
     }
 
-    /* Task zero represents the boot-time kernel thread running the shell. */
     tasks[0].pid = 0;
     tasks[0].state = TASK_RUNNING;
     copy_name(tasks[0].name, "kernel");
@@ -84,6 +87,7 @@ void scheduler_initialize(void)
     current_task = 0;
     next_pid = 1;
     scheduler_ready = 1;
+    gdt_reset_kernel_stack();
     irq_restore(flags);
 }
 
@@ -99,18 +103,13 @@ int scheduler_start_task(const char *name, task_entry_t entry, void *argument)
     if (slot == MAX_TASKS) { irq_restore(flags); return -1; }
 
     struct task *task = &tasks[slot];
-    uintptr_t top = (uintptr_t)&task_stacks[slot][TASK_STACK_SIZE];
-    top &= ~(uintptr_t)0xF;
-    top -= 16;
-    uintptr_t *frame = (uintptr_t *)(top - 19 * sizeof(uint64_t));
-
-    /* Fifteen saved registers, then the five-slot long-mode iretq frame. */
+    uintptr_t stack_top = (uintptr_t)task_stack_top(slot) - sizeof(uint64_t);
+    /* IRQ restore consumes 15 GPRs and a same-privilege 3-qword IRET frame. */
+    uintptr_t *frame = (uintptr_t *)(stack_top - 18 * sizeof(uint64_t));
     for (size_t i = 0; i < 15; ++i) frame[i] = 0;
-    frame[15] = (uintptr_t)task_trampoline; /* RIP */
-    frame[16] = KERNEL_CS;                  /* CS */
-    frame[17] = INITIAL_RFLAGS;             /* RFLAGS */
-    frame[18] = top - sizeof(uint64_t);     /* initial RSP */
-    frame[19] = KERNEL_DS;                  /* SS */
+    frame[15] = (uintptr_t)task_trampoline;
+    frame[16] = KERNEL_CS;
+    frame[17] = INITIAL_RFLAGS;
 
     task->pid = next_pid++;
     task->state = TASK_READY;
@@ -138,12 +137,18 @@ void scheduler_sleep(uint64_t ticks)
     size_t sleeping_slot = current_task;
     tasks[sleeping_slot].wake_tick = timer_get_ticks() + ticks;
     tasks[sleeping_slot].state = TASK_SLEEPING;
-
-    /* STI followed by HLT avoids losing the timer wake-up between the test and halt. */
     while (tasks[sleeping_slot].state == TASK_SLEEPING)
         __asm__ volatile ("sti; hlt" ::: "memory");
-
     irq_restore(flags);
+}
+
+void scheduler_exit_current(void)
+{
+    uint64_t flags = irq_save();
+    if (current_task != 0)
+        tasks[current_task].state = TASK_DEAD;
+    irq_restore(flags);
+    for (;;) __asm__ volatile ("sti; hlt" ::: "memory");
 }
 
 uint64_t scheduler_on_timer(uint64_t saved_stack)
@@ -166,11 +171,15 @@ uint64_t scheduler_on_timer(uint64_t saved_stack)
         if (tasks[candidate].state == TASK_READY && tasks[candidate].saved_stack) {
             current_task = candidate;
             tasks[candidate].state = TASK_RUNNING;
+            if (candidate == 0) gdt_reset_kernel_stack();
+            else gdt_set_kernel_stack(task_stack_top(candidate));
             return tasks[candidate].saved_stack;
         }
     }
 
     current->state = TASK_RUNNING;
+    if (current_task == 0) gdt_reset_kernel_stack();
+    else gdt_set_kernel_stack(task_stack_top(current_task));
     return saved_stack;
 }
 
