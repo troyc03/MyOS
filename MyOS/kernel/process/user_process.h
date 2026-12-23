@@ -23,6 +23,8 @@ typedef struct user_process {
 } user_process_t;
 
 int user_process_start_demo(void);
+int user_process_start_snake(void);
+int user_process_start_stopwatch(void);
 int user_process_release(user_process_t *process);
 
 #endif
