@@ -13,6 +13,7 @@
 
 #include "memory/meminfo.h"
 #include "memory/pmm.h"
+#include "memory/vmm.h"
 #include "arch/x86_64/scheduler.h"
 #include "arch/x86_64/schedtest.h"
 
@@ -114,6 +115,8 @@ static void command_help(void)
     terminal_writeline("  cpuinfo  - Show processor information");
     terminal_writeline("  meminfo  - Show usable physical memory");
     terminal_writeline("  pmm      - Show physical page allocator statistics");
+    terminal_writeline("  pmmtest  - Test physical page allocation and freeing");
+    terminal_writeline("  vmmtest  - Test virtual page mapping and translation");
     terminal_writeline("  threads  - List kernel tasks");
     terminal_writeline("  schedtest - Start three scheduler test workers");
     terminal_writeline("  schedreport - Show scheduler worker counters");
@@ -455,6 +458,147 @@ static void command_pmm(void)
     terminal_writeline(" MiB");
 }
 
+static void command_pmmtest(void)
+{
+    enum { TEST_PAGES = 4 };
+    uint64_t pages[TEST_PAGES] = {0};
+    uint64_t before = pmm_get_free_memory();
+    uint64_t flags;
+    int passed = 1;
+
+    if (before == 0) {
+        terminal_writeline("PMM test: allocator unavailable.");
+        return;
+    }
+
+    /* Keep this short test atomic against the timer-driven scheduler. */
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+
+    for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+        pages[i] = pmm_allocate_page();
+        if (!pages[i] || (pages[i] & 0xFFFULL)) {
+            passed = 0;
+            break;
+        }
+        for (unsigned int j = 0; j < i; ++j) {
+            if (pages[i] == pages[j])
+                passed = 0;
+        }
+    }
+
+    if (passed) {
+        for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+            volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)pages[i];
+            for (unsigned int j = 0; j < 512; ++j)
+                words[j] = 0x4D594F53504D4D00ULL ^
+                           ((uint64_t)i << 32) ^ (uint64_t)j;
+        }
+
+        for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+            volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)pages[i];
+            for (unsigned int j = 0; j < 512; ++j) {
+                uint64_t expected = 0x4D594F53504D4D00ULL ^
+                                    ((uint64_t)i << 32) ^ (uint64_t)j;
+                if (words[j] != expected)
+                    passed = 0;
+            }
+        }
+    }
+
+    for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+        if (pages[i])
+            pmm_free_page(pages[i]);
+    }
+
+    /* Invalid and duplicate frees must not change the free-page count. */
+    uint64_t after_free = pmm_get_free_memory();
+    pmm_free_page(1); /* Unaligned address. */
+    pmm_free_page(0); /* Reserved low memory. */
+    pmm_free_page(PMM_MANAGED_LIMIT); /* Outside the managed range. */
+    if (pages[0])
+        pmm_free_page(pages[0]); /* Duplicate free. */
+
+    uint64_t after_invalid = pmm_get_free_memory();
+    if (after_free != before || after_invalid != after_free)
+        passed = 0;
+
+    if (flags & (1ULL << 9))
+        __asm__ volatile ("sti" ::: "memory");
+
+    if (passed)
+        terminal_writeline("PMM TEST: PASS (allocate, align, isolate, read/write, free, reject invalid frees).");
+    else
+        terminal_writeline("PMM TEST: FAIL (see allocator state and rerun after reboot).");
+}
+ 
+static void command_vmmtest(void)
+{
+    enum { REPEAT = 32 };
+    const uint64_t test_virtual = 0x0000000100000000ULL;
+    uint64_t pages[REPEAT] = {0};
+    uint64_t free_before = pmm_get_free_memory();
+    uint64_t flags;
+    int passed = 1;
+
+    /* Prevent timer-driven task switches while shared page tables are edited. */
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+
+    for (unsigned int i = 0; i < REPEAT; ++i) {
+        pages[i] = pmm_allocate_page();
+        if (!pages[i] ||
+            !vmm_map_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE,
+                          pages[i], VMM_PRESENT | VMM_WRITABLE | VMM_USER)) {
+            passed = 0;
+            break;
+        }
+        volatile uint64_t *word =
+            (volatile uint64_t *)(uintptr_t)(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
+        *word = 0x564D4D5245430000ULL | i;
+        if (*word != (0x564D4D5245430000ULL | i))
+            passed = 0;
+        if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != pages[i])
+            passed = 0;
+    }
+
+    for (unsigned int i = 0; i < REPEAT; ++i) {
+        if (pages[i]) {
+            vmm_unmap_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
+            if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != 0)
+                passed = 0;
+            pmm_free_page(pages[i]);
+        }
+    }
+
+    /* Repeat the whole sequence to expose leaks across reuse cycles. */
+    for (unsigned int cycle = 0; cycle < 8 && passed; ++cycle) {
+        uint64_t backing = pmm_allocate_page();
+        if (!backing) { passed = 0; break; }
+        uint64_t address = test_virtual + 0x200000ULL;
+        if (!vmm_map_page(address, backing, VMM_PRESENT | VMM_WRITABLE)) {
+            pmm_free_page(backing);
+            passed = 0;
+            break;
+        }
+        vmm_unmap_page(address);
+        if (vmm_get_physical_address(address) != 0)
+            passed = 0;
+        pmm_free_page(backing);
+        if (pmm_get_free_memory() != free_before)
+            passed = 0;
+    }
+
+    if (pmm_get_free_memory() != free_before)
+        passed = 0;
+
+    if (flags & (1ULL << 9))
+        __asm__ volatile ("sti" ::: "memory");
+
+    if (passed)
+        terminal_writeline("VMM TEST: PASS (mapping, translation, access, unmap, 32-page batch, 8 reuse cycles, page-table reclamation).");
+    else
+        terminal_writeline("VMM TEST: FAIL (reboot before rerunning; inspect PMM free-page count).");
+}
+
 static void command_threads(void)
 {
     size_t count = scheduler_get_task_count();
@@ -589,6 +733,12 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "pmm"))
         command_pmm();
+
+    else if (string_equals(command, "pmmtest"))
+        command_pmmtest();
+
+    else if (string_equals(command, "vmmtest"))
+        command_vmmtest();
 
     else if (string_equals(command, "sysinfo"))
         command_sysinfo();
