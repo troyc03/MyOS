@@ -14,6 +14,46 @@
 static int vmm_ready;
 static int nx_enabled;
 
+/* Only page-table pages allocated by this VMM may be reclaimed. Boot tables
+ * live inside the kernel image and are deliberately never entered here. */
+#define VMM_OWNED_TABLE_LIMIT 1024
+static uint64_t owned_table_pages[VMM_OWNED_TABLE_LIMIT];
+static size_t owned_table_count;
+
+static int owns_table_page(uint64_t address)
+{
+    for (size_t i = 0; i < owned_table_count; ++i)
+        if (owned_table_pages[i] == address) return 1;
+    return 0;
+}
+
+static uint64_t allocate_table_page(void)
+{
+    if (owned_table_count >= VMM_OWNED_TABLE_LIMIT) return 0;
+    uint64_t page = pmm_allocate_page();
+    if (!page) return 0;
+    owned_table_pages[owned_table_count++] = page;
+    return page;
+}
+
+static void release_table_page(uint64_t address)
+{
+    for (size_t i = 0; i < owned_table_count; ++i) {
+        if (owned_table_pages[i] == address) {
+            owned_table_pages[i] = owned_table_pages[--owned_table_count];
+            pmm_free_page(address);
+            return;
+        }
+    }
+}
+
+static int table_is_empty(const uint64_t *table)
+{
+    for (size_t i = 0; i < 512; ++i)
+        if (table[i] & ENTRY_PRESENT) return 0;
+    return 1;
+}
+
 static inline uint64_t read_cr3(void)
 {
     uint64_t value;
@@ -48,7 +88,7 @@ static int split_large_page(uint64_t *directory, unsigned index)
 {
     uint64_t old = directory[index];
     if (!(old & ENTRY_HUGE)) return 1;
-    uint64_t table_phys = pmm_allocate_page();
+    uint64_t table_phys = allocate_table_page();
     if (!table_phys) return 0;
     zero_page(table_phys);
     uint64_t base = old & 0x000FFFFFFFE00000ULL;
@@ -66,6 +106,7 @@ void vmm_initialize(void)
     uint32_t low, high;
     __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(0xC0000080));
     nx_enabled = (high & (1U << 3)) != 0;
+    owned_table_count = 0;
     vmm_ready = (read_cr3() & PAGE_MASK) != 0;
 }
 
@@ -88,7 +129,7 @@ int vmm_map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t f
     for (unsigned level = 0; level < 3; ++level) {
         unsigned index = indices[level];
         if (!(parent[index] & ENTRY_PRESENT)) {
-            uint64_t page = pmm_allocate_page();
+            uint64_t page = allocate_table_page();
             if (!page) return 0;
             zero_page(page);
             parent[index] = page | ENTRY_PRESENT | ENTRY_WRITE | (flags & VMM_USER);
@@ -110,26 +151,46 @@ int vmm_map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t f
 
 void vmm_unmap_page(uint64_t virtual_address)
 {
-    if (!vmm_ready || !is_canonical(virtual_address)) return;
-    uint64_t *pml4 = (uint64_t *)(uintptr_t)(read_cr3() & PAGE_MASK);
+    if (!vmm_ready || !is_canonical(virtual_address) ||
+        (virtual_address & 0xFFFULL)) return;
+
+    uint64_t *tables[4];
+    uint64_t *parents[3];
+    uint64_t entries[3];
     unsigned indices[4] = {
         (unsigned)((virtual_address >> 39) & 0x1FF),
         (unsigned)((virtual_address >> 30) & 0x1FF),
         (unsigned)((virtual_address >> 21) & 0x1FF),
         (unsigned)((virtual_address >> 12) & 0x1FF)
     };
-    uint64_t *table = pml4;
+
+    tables[0] = (uint64_t *)(uintptr_t)(read_cr3() & PAGE_MASK);
     for (unsigned level = 0; level < 3; ++level) {
-        uint64_t entry = table[indices[level]];
-        if (!(entry & ENTRY_PRESENT)) return;
-        if (level == 2 && (entry & ENTRY_HUGE)) {
-            if (!split_large_page(table, indices[level])) return;
-            entry = table[indices[level]];
+        parents[level] = tables[level];
+        entries[level] = parents[level][indices[level]];
+        if (!(entries[level] & ENTRY_PRESENT)) return;
+        if (level == 2 && (entries[level] & ENTRY_HUGE)) {
+            if (!split_large_page(parents[level], indices[level])) return;
+            entries[level] = parents[level][indices[level]];
         }
-        table = table_from_entry(entry);
+        tables[level + 1] = table_from_entry(entries[level]);
     }
-    table[indices[3]] = 0;
+
+    uint64_t *pt = tables[3];
+    if (!(pt[indices[3]] & ENTRY_PRESENT)) return;
+    pt[indices[3]] = 0;
     invalidate(virtual_address);
+
+    /* Walk upward, reclaiming only empty tables owned by this VMM. The
+     * boot-time PML4/PDPT/PD structures are not in the ownership registry. */
+    for (int level = 2; level >= 0; --level) {
+        uint64_t child_phys = entries[level] & PAGE_MASK;
+        uint64_t *child = tables[level + 1];
+        if (!owns_table_page(child_phys) || !table_is_empty(child))
+            break;
+        parents[level][indices[level]] = 0;
+        release_table_page(child_phys);
+    }
 }
 
 uint64_t vmm_get_physical_address(uint64_t virtual_address)
