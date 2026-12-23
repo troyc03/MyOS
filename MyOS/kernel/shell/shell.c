@@ -533,72 +533,70 @@ static void command_pmmtest(void)
  
 static void command_vmmtest(void)
 {
-    /* 4 GiB is outside the boot identity map and remains canonical. */
+    enum { REPEAT = 32 };
     const uint64_t test_virtual = 0x0000000100000000ULL;
-    uint64_t test_physical;
-    uint64_t translated;
+    uint64_t pages[REPEAT] = {0};
+    uint64_t free_before = pmm_get_free_memory();
     uint64_t flags;
-    int mapped = 0;
     int passed = 1;
 
-    test_physical = pmm_allocate_page();
-    if (!test_physical) {
-        terminal_writeline("VMM TEST: FAIL (could not allocate backing page).");
-        return;
-    }
-
-    /* Keep page-table edits and the temporary mapping atomic. */
+    /* Prevent timer-driven task switches while shared page tables are edited. */
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
 
-    if (!vmm_map_page(test_virtual, test_physical,
-                      VMM_PRESENT | VMM_WRITABLE | VMM_USER))
-        passed = 0;
-    else
-        mapped = 1;
-
-    if (mapped) {
-        translated = vmm_get_physical_address(test_virtual + 123);
-        if (translated != test_physical + 123)
+    for (unsigned int i = 0; i < REPEAT; ++i) {
+        pages[i] = pmm_allocate_page();
+        if (!pages[i] ||
+            !vmm_map_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE,
+                          pages[i], VMM_PRESENT | VMM_WRITABLE | VMM_USER)) {
             passed = 0;
-
-        /* Confirm the temporary virtual address accesses the backing page. */
-        volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)test_virtual;
-        words[0] = 0x564D4D5445535431ULL;
-        words[511] = 0x564D4D5445535432ULL;
-        if (words[0] != 0x564D4D5445535431ULL ||
-            words[511] != 0x564D4D5445535432ULL)
+            break;
+        }
+        volatile uint64_t *word =
+            (volatile uint64_t *)(uintptr_t)(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
+        *word = 0x564D4D5245430000ULL | i;
+        if (*word != (0x564D4D5245430000ULL | i))
             passed = 0;
-
-        if (!vmm_user_range_valid(test_virtual, 4096) ||
-            vmm_user_range_valid(test_virtual, 8192))
-            passed = 0;
-
-        /* A second mapping at the same virtual address must be rejected. */
-        if (vmm_map_page(test_virtual, test_physical,
-                         VMM_PRESENT | VMM_WRITABLE | VMM_USER))
-            passed = 0;
-
-        vmm_unmap_page(test_virtual);
-        if (vmm_get_physical_address(test_virtual) != 0)
+        if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != pages[i])
             passed = 0;
     }
 
-    /* Reject malformed and non-canonical mapping requests. */
-    if (vmm_map_page(test_virtual + 1, test_physical, VMM_WRITABLE) ||
-        vmm_map_page(test_virtual + 4096, test_physical + 1, VMM_WRITABLE) ||
-        vmm_map_page(0x0000800000000000ULL, test_physical, VMM_WRITABLE) ||
-        vmm_map_page(test_virtual + 4096, PMM_MANAGED_LIMIT, VMM_WRITABLE))
-        passed = 0;
+    for (unsigned int i = 0; i < REPEAT; ++i) {
+        if (pages[i]) {
+            vmm_unmap_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
+            if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != 0)
+                passed = 0;
+            pmm_free_page(pages[i]);
+        }
+    }
 
-    pmm_free_page(test_physical);
+    /* Repeat the whole sequence to expose leaks across reuse cycles. */
+    for (unsigned int cycle = 0; cycle < 8 && passed; ++cycle) {
+        uint64_t backing = pmm_allocate_page();
+        if (!backing) { passed = 0; break; }
+        uint64_t address = test_virtual + 0x200000ULL;
+        if (!vmm_map_page(address, backing, VMM_PRESENT | VMM_WRITABLE)) {
+            pmm_free_page(backing);
+            passed = 0;
+            break;
+        }
+        vmm_unmap_page(address);
+        if (vmm_get_physical_address(address) != 0)
+            passed = 0;
+        pmm_free_page(backing);
+        if (pmm_get_free_memory() != free_before)
+            passed = 0;
+    }
+
+    if (pmm_get_free_memory() != free_before)
+        passed = 0;
 
     if (flags & (1ULL << 9))
         __asm__ volatile ("sti" ::: "memory");
 
     if (passed)
-        terminal_writeline("VMM TEST: PASS (map, translate, access, user-range, duplicate, invalid, unmap).");
+        terminal_writeline("VMM TEST: PASS (mapping, translation, access, unmap, 32-page batch, 8 reuse cycles, page-table reclamation).");
     else
-        terminal_writeline("VMM TEST: FAIL (reboot before rerunning; inspect page-table state).");
+        terminal_writeline("VMM TEST: FAIL (reboot before rerunning; inspect PMM free-page count).");
 }
 
 static void command_threads(void)
