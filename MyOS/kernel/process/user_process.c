@@ -44,9 +44,14 @@ typedef struct __attribute__((packed)) {
 } elf64_program_header_t;
 
 static user_process_t processes[MAX_USER_PROCESSES];
+static int graphical_app_active;
 
 extern const uint8_t _binary_user_demo_elf_start[];
 extern const uint8_t _binary_user_demo_elf_end[];
+extern const uint8_t _binary_user_snake_elf_start[];
+extern const uint8_t _binary_user_snake_elf_end[];
+extern const uint8_t _binary_user_stopwatch_elf_start[];
+extern const uint8_t _binary_user_stopwatch_elf_end[];
 
 static inline uint64_t irq_save(void)
 {
@@ -175,9 +180,14 @@ static int load_elf64(user_process_t *process, const uint8_t *image, size_t imag
     return 1;
 }
 
-int user_process_start_demo(void)
+static int start_embedded_program(const uint8_t *image, size_t image_size,
+                                   const char *name, int graphical_app)
 {
     uint64_t flags = irq_save();
+    if (graphical_app && graphical_app_active) {
+        irq_restore(flags);
+        return -1;
+    }
     user_process_t *process = 0;
     for (size_t i = 0; i < MAX_USER_PROCESSES; ++i) {
         if (processes[i].state == USER_PROCESS_UNUSED) {
@@ -191,9 +201,6 @@ int user_process_start_demo(void)
     }
 
     process->state = USER_PROCESS_LOADING;
-    const uint8_t *image = _binary_user_demo_elf_start;
-    size_t image_size = (size_t)(_binary_user_demo_elf_end - image);
-
     if (!vmm_user_address_space_create(&process->address_space) ||
         !load_elf64(process, image, image_size)) {
         if (process->address_space.root)
@@ -205,7 +212,7 @@ int user_process_start_demo(void)
         return -1;
     }
 
-    int pid = scheduler_start_user_process(process, "user-demo",
+    int pid = scheduler_start_user_process(process, name,
                                            process->entry_point,
                                            process->user_stack);
     if (pid < 0) {
@@ -217,8 +224,32 @@ int user_process_start_demo(void)
         return -1;
     }
 
+    process->graphical_app = (uint8_t)(graphical_app != 0);
+    if (graphical_app)
+        graphical_app_active = 1;
     irq_restore(flags);
     return pid;
+}
+
+int user_process_start_demo(void)
+{
+    return start_embedded_program(_binary_user_demo_elf_start,
+        (size_t)(_binary_user_demo_elf_end - _binary_user_demo_elf_start),
+        "user-demo", 0);
+}
+
+int user_process_start_snake(void)
+{
+    return start_embedded_program(_binary_user_snake_elf_start,
+        (size_t)(_binary_user_snake_elf_end - _binary_user_snake_elf_start),
+        "snake", 1);
+}
+
+int user_process_start_stopwatch(void)
+{
+    return start_embedded_program(_binary_user_stopwatch_elf_start,
+        (size_t)(_binary_user_stopwatch_elf_end - _binary_user_stopwatch_elf_start),
+        "stopwatch", 1);
 }
 
 int user_process_release(user_process_t *process)
@@ -229,6 +260,9 @@ int user_process_release(user_process_t *process)
         return 0;
 
     process->pid = 0;
+    if (process->graphical_app)
+        graphical_app_active = 0;
+    process->graphical_app = 0;
     process->state = USER_PROCESS_UNUSED;
     process->entry_point = 0;
     process->user_stack = 0;

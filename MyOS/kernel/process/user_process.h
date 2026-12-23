@@ -19,10 +19,13 @@ typedef struct user_process {
     user_process_state_t state;
     uint64_t entry_point;
     uint64_t user_stack;
+    uint8_t graphical_app;
     vmm_user_address_space_t address_space;
 } user_process_t;
 
 int user_process_start_demo(void);
+int user_process_start_snake(void);
+int user_process_start_stopwatch(void);
 int user_process_release(user_process_t *process);
 
 #endif

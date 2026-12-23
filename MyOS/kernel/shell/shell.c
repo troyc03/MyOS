@@ -766,18 +766,32 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "snake"))
     {
-        if (!framebuffer_is_available())
+        if (!framebuffer_is_available()) {
             terminal_writeline("Snake requires a framebuffer. Check GRUB gfxpayload settings.");
-        else
-            apps_launch_snake();
+        } else {
+            int pid = user_process_start_snake();
+            if (pid < 0) terminal_writeline("Could not start Ring 3 Snake.");
+            else {
+                terminal_write("Started Ring 3 Snake PID ");
+                print_number((uint32_t)pid);
+                terminal_putchar('\n');
+            }
+        }
     }
 
     else if (string_equals(command, "stopwatch"))
     {
-        if (!framebuffer_is_available())
+        if (!framebuffer_is_available()) {
             terminal_writeline("Stopwatch requires a framebuffer. Check GRUB gfxpayload settings.");
-        else
-            apps_launch_stopwatch();
+        } else {
+            int pid = user_process_start_stopwatch();
+            if (pid < 0) terminal_writeline("Could not start Ring 3 Stopwatch.");
+            else {
+                terminal_write("Started Ring 3 Stopwatch PID ");
+                print_number((uint32_t)pid);
+                terminal_putchar('\n');
+            }
+        }
     }
 
     else if (string_equals(command, "dashboard") || string_equals(command, "cpugraph"))

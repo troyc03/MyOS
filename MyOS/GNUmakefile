@@ -71,7 +71,9 @@ OBJECTS = \
 	build/schedtest.o \
 	build/pic.o \
 	build/user_process.o \
-	build/user_program.o
+	build/user_program.o \
+	build/user_snake_program.o \
+	build/user_stopwatch_program.o
 
 .PHONY: all check run clean
 all: $(ISO)
@@ -139,11 +141,27 @@ build/user_runtime.o: user/lib/syscall.c user/lib/syscall.h | build
 	$(CC) $(USER_CFLAGS) -c user/lib/syscall.c -o $@
 build/user_demo_app.o: user/demo.c user/lib/syscall.h | build
 	$(CC) $(USER_CFLAGS) -c user/demo.c -o $@
+build/user_snake_app.o: user/snake.c user/lib/syscall.h | build
+	$(CC) $(USER_CFLAGS) -c user/snake.c -o $@
+build/user_stopwatch_app.o: user/stopwatch.c user/lib/syscall.h | build
+	$(CC) $(USER_CFLAGS) -c user/stopwatch.c -o $@
+
 build/user_demo.elf: build/user_start.o build/user_runtime.o build/user_demo_app.o user/user.ld
 	$(LD) -nostdlib -z max-page-size=0x1000 -T user/user.ld -o $@ \
 		build/user_start.o build/user_demo_app.o build/user_runtime.o
+build/user_snake.elf: build/user_start.o build/user_runtime.o build/user_snake_app.o user/user.ld
+	$(LD) -nostdlib -z max-page-size=0x1000 -T user/user.ld -o $@ \
+		build/user_start.o build/user_snake_app.o build/user_runtime.o
+build/user_stopwatch.elf: build/user_start.o build/user_runtime.o build/user_stopwatch_app.o user/user.ld
+	$(LD) -nostdlib -z max-page-size=0x1000 -T user/user.ld -o $@ \
+		build/user_start.o build/user_stopwatch_app.o build/user_runtime.o
+
 build/user_program.o: build/user_demo.elf
 	cd build && $(LD) -r -b binary user_demo.elf -o user_program.o
+build/user_snake_program.o: build/user_snake.elf
+	cd build && $(LD) -r -b binary user_snake.elf -o user_snake_program.o
+build/user_stopwatch_program.o: build/user_stopwatch.elf
+	cd build && $(LD) -r -b binary user_stopwatch.elf -o user_stopwatch_program.o
 
 $(KERNEL): $(OBJECTS) linker.ld | build
 	$(LD) $(LDFLAGS) -T linker.ld -o $@ $(OBJECTS)
