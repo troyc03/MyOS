@@ -133,6 +133,35 @@ int scheduler_start_task(const char *name, task_entry_t entry, void *argument)
     return pid;
 }
 
+int scheduler_destroy_task(uint32_t pid)
+{
+    if (!scheduler_ready || pid == 0) return 0;
+
+    uint64_t flags = irq_save();
+    for (size_t i = 1; i < task_slots; ++i) {
+        struct task *task = &tasks[i];
+        if (task->pid != pid || task->state == TASK_UNUSED ||
+            task->state == TASK_DEAD)
+            continue;
+
+        if (task->state == TASK_RUNNING) {
+            irq_restore(flags);
+            return 0;
+        }
+
+        task->state = TASK_DEAD;
+        task->saved_stack = 0;
+        task->wake_tick = 0;
+        task->entry = 0;
+        task->argument = 0;
+        irq_restore(flags);
+        return 1;
+    }
+
+    irq_restore(flags);
+    return 0;
+}
+
 void scheduler_sleep(uint64_t ticks)
 {
     if (!scheduler_ready || ticks == 0) return;

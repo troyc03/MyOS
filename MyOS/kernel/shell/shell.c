@@ -45,6 +45,32 @@ static const char *skip_spaces(const char *text)
     return text;
 }
 
+static int parse_task_pid(const char *text, uint32_t *pid)
+{
+    uint32_t value = 0;
+    if (!text || !*text || !pid)
+        return 0;
+
+    while (*text)
+    {
+        if (*text < '0' || *text > '9')
+            return 0;
+
+        uint32_t digit = (uint32_t)(*text - '0');
+        if (value > (UINT32_MAX - digit) / 10)
+            return 0;
+
+        value = value * 10 + digit;
+        text++;
+    }
+
+    if (value == 0)
+        return 0;
+
+    *pid = value;
+    return 1;
+}
+
 static void print_number(uint64_t number)
 {
     char buffer[21];
@@ -118,6 +144,7 @@ static void command_help(void)
     terminal_writeline("  pmmtest  - Test physical page allocation and freeing");
     terminal_writeline("  vmmtest  - Test virtual page mapping and translation");
     terminal_writeline("  threads  - List kernel tasks");
+    terminal_writeline("  threadkill <pid> - Destroy an inactive kernel thread");
     terminal_writeline("  schedtest - Start three scheduler test workers");
     terminal_writeline("  schedreport - Show scheduler worker counters");
     terminal_writeline("  sysinfo  - Display a detailed system summary");
@@ -621,6 +648,21 @@ static void command_threads(void)
     }
 }
 
+static void command_threadkill(const char *arguments)
+{
+    uint32_t pid;
+    if (!parse_task_pid(skip_spaces(arguments), &pid))
+    {
+        terminal_writeline("Usage: threadkill <pid>");
+        return;
+    }
+
+    if (scheduler_destroy_task(pid))
+        terminal_writeline("Kernel thread destroyed.");
+    else
+        terminal_writeline("Thread not found or currently running.");
+}
+
 static void command_schedtest(void)
 {
     int result = schedtest_start();
@@ -724,6 +766,14 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "threads"))
         command_threads();
+
+    else if (command[0] == 't' && command[1] == 'h' &&
+             command[2] == 'r' && command[3] == 'e' &&
+             command[4] == 'a' && command[5] == 'd' &&
+             command[6] == 'k' && command[7] == 'i' &&
+             command[8] == 'l' && command[9] == 'l' &&
+             (command[10] == ' ' || command[10] == '\0'))
+        command_threadkill(command + 10);
 
     else if (string_equals(command, "schedtest"))
         command_schedtest();

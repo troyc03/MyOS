@@ -23,6 +23,16 @@ not implemented yet.
 At startup, GRUB displays a menu with MyOS as the default entry and boots it
 after five seconds if no selection is made.
 
+## Kernel threads
+
+The kernel scheduler supports a bounded set of kernel threads, each with its
+own stack. Kernel code can create a thread with `scheduler_start_task()` and
+destroy a non-running thread with `scheduler_destroy_task(pid)`. A thread can
+terminate itself with `scheduler_exit_current()`. The shell's `threads`
+command lists tasks, and `threadkill <pid>` destroys an inactive thread.
+These are kernel threads, not isolated processes; process address spaces and
+user-mode execution are not yet provided.
+
 ## Prototype limits
 
 The filesystem, heap, virtual-memory, and physical-memory files are currently
