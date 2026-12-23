@@ -47,6 +47,10 @@ static user_process_t processes[MAX_USER_PROCESSES];
 
 extern const uint8_t _binary_user_demo_elf_start[];
 extern const uint8_t _binary_user_demo_elf_end[];
+extern const uint8_t _binary_user_snake_elf_start[];
+extern const uint8_t _binary_user_snake_elf_end[];
+extern const uint8_t _binary_user_stopwatch_elf_start[];
+extern const uint8_t _binary_user_stopwatch_elf_end[];
 
 static inline uint64_t irq_save(void)
 {
@@ -175,7 +179,8 @@ static int load_elf64(user_process_t *process, const uint8_t *image, size_t imag
     return 1;
 }
 
-int user_process_start_demo(void)
+static int start_embedded_program(const uint8_t *image, size_t image_size,
+                                   const char *name)
 {
     uint64_t flags = irq_save();
     user_process_t *process = 0;
@@ -191,9 +196,6 @@ int user_process_start_demo(void)
     }
 
     process->state = USER_PROCESS_LOADING;
-    const uint8_t *image = _binary_user_demo_elf_start;
-    size_t image_size = (size_t)(_binary_user_demo_elf_end - image);
-
     if (!vmm_user_address_space_create(&process->address_space) ||
         !load_elf64(process, image, image_size)) {
         if (process->address_space.root)
@@ -205,7 +207,7 @@ int user_process_start_demo(void)
         return -1;
     }
 
-    int pid = scheduler_start_user_process(process, "user-demo",
+    int pid = scheduler_start_user_process(process, name,
                                            process->entry_point,
                                            process->user_stack);
     if (pid < 0) {
@@ -219,6 +221,27 @@ int user_process_start_demo(void)
 
     irq_restore(flags);
     return pid;
+}
+
+int user_process_start_demo(void)
+{
+    return start_embedded_program(_binary_user_demo_elf_start,
+        (size_t)(_binary_user_demo_elf_end - _binary_user_demo_elf_start),
+        "user-demo");
+}
+
+int user_process_start_snake(void)
+{
+    return start_embedded_program(_binary_user_snake_elf_start,
+        (size_t)(_binary_user_snake_elf_end - _binary_user_snake_elf_start),
+        "snake");
+}
+
+int user_process_start_stopwatch(void)
+{
+    return start_embedded_program(_binary_user_stopwatch_elf_start,
+        (size_t)(_binary_user_stopwatch_elf_end - _binary_user_stopwatch_elf_start),
+        "stopwatch");
 }
 
 int user_process_release(user_process_t *process)
