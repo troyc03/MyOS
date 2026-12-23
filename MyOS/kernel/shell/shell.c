@@ -145,7 +145,7 @@ static void command_about(void)
 
 static void command_version(void)
 {
-    terminal_writeline("MyOS version 0.8");
+    terminal_writeline("MyOS version 0.84");
 }
 
 static void command_whoami(void)
