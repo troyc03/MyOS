@@ -9,6 +9,7 @@
 #include "drivers/timer.h"
 #include "graphics/framebuffer.h"
 #include "graphics/apps.h"
+#include "fs/vfs.h"
 
 #include "memory/meminfo.h"
 #include "memory/pmm.h"
@@ -121,6 +122,7 @@ static void command_help(void)
     terminal_writeline("  snake    - Open the Snake game window");
     terminal_writeline("  stopwatch - Open the stopwatch window");
     terminal_writeline("  dashboard - Open the live system dashboard");
+    terminal_writeline("  files    - Open the graphical file manager");
     terminal_writeline("  windows  - List graphical application windows");
     terminal_writeline("  whoami   - Show the current user");
     terminal_writeline("  reboot   - Reboot the system");
@@ -616,6 +618,14 @@ void shell_execute(const char *command)
             terminal_writeline("Dashboard requires a framebuffer.");
         else
             apps_launch_dashboard();
+    }
+
+    else if (string_equals(command, "files") || string_equals(command, "fileman"))
+    {
+        if (!framebuffer_is_available())
+            terminal_writeline("File manager requires a framebuffer.");
+        else
+            apps_launch_file_manager();
     }
 
     else if (string_equals(command, "windows"))
