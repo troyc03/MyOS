@@ -1,6 +1,7 @@
 CC = gcc
 ASM = nasm
 LD = ld
+OBJCOPY = objcopy
 
 CFLAGS = \
 	-std=gnu11 \
@@ -19,6 +20,23 @@ CFLAGS = \
 	-fno-unwind-tables \
 	-Iinclude \
 	-Ikernel
+
+USER_CFLAGS = \
+	-std=gnu11 \
+	-O2 \
+	-Wall \
+	-Wextra \
+	-ffreestanding \
+	-fno-builtin \
+	-fno-stack-protector \
+	-fno-pic \
+	-fno-pie \
+	-m64 \
+	-mcmodel=large \
+	-mno-red-zone \
+	-fno-asynchronous-unwind-tables \
+	-fno-unwind-tables \
+	-Iuser
 
 ASMFLAGS = -f elf64
 LDFLAGS = -nostdlib -z max-page-size=0x1000
@@ -53,7 +71,7 @@ OBJECTS = \
 	build/schedtest.o \
 	build/pic.o \
 	build/user_process.o \
-	build/user_demo.o
+	build/user_program.o
 
 .PHONY: all check run clean
 all: $(ISO)
@@ -114,8 +132,18 @@ build/pic.o: kernel/arch/x86_64/pic.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/user_process.o: kernel/process/user_process.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
-build/user_demo.o: user/demo.asm | build
+
+build/user_start.o: user/start.asm | build
 	$(ASM) $(ASMFLAGS) $< -o $@
+build/user_runtime.o: user/lib/syscall.c user/lib/syscall.h | build
+	$(CC) $(USER_CFLAGS) -c user/lib/syscall.c -o $@
+build/user_demo_app.o: user/demo.c user/lib/syscall.h | build
+	$(CC) $(USER_CFLAGS) -c user/demo.c -o $@
+build/user_demo.elf: build/user_start.o build/user_runtime.o build/user_demo_app.o user/user.ld
+	$(LD) -nostdlib -z max-page-size=0x1000 -T user/user.ld -o $@ \
+		build/user_start.o build/user_demo_app.o build/user_runtime.o
+build/user_program.o: build/user_demo.elf
+	cd build && $(LD) -r -b binary user_demo.elf -o user_program.o
 
 $(KERNEL): $(OBJECTS) linker.ld | build
 	$(LD) $(LDFLAGS) -T linker.ld -o $@ $(OBJECTS)

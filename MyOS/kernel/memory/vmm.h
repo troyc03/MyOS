@@ -4,7 +4,7 @@
 #include <stdint.h>
 #include <stddef.h>
 
-#define VMM_USER_SPACE_MAX_PAGES 8
+#define VMM_USER_SPACE_MAX_PAGES 64
 #define VMM_USER_SPACE_MAX_TABLES 20
 
 #define VMM_PRESENT  0x001ULL
