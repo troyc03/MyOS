@@ -11,8 +11,12 @@
 #define ENTRY_HUGE 0x080ULL
 #define ENTRY_NX (1ULL << 63)
 
+extern int copy_from_user_asm(void *destination, const void *source, size_t length);
+extern int copy_to_user_asm(void *destination, const void *source, size_t length);
+
 static int vmm_ready;
 static int nx_enabled;
+static uint64_t kernel_root;
 
 /* Only page-table pages allocated by this VMM may be reclaimed. Boot tables
  * live inside the kernel image and are deliberately never entered here. */
@@ -61,6 +65,24 @@ static inline uint64_t read_cr3(void)
     return value;
 }
 
+static inline void write_cr3(uint64_t value)
+{
+    __asm__ volatile ("mov %0, %%cr3" : : "r"(value) : "memory");
+}
+
+static inline uint64_t irq_save(void)
+{
+    uint64_t flags;
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+    return flags;
+}
+
+static inline void irq_restore(uint64_t flags)
+{
+    if (flags & (1ULL << 9))
+        __asm__ volatile ("sti" ::: "memory");
+}
+
 static inline void invalidate(uint64_t address)
 {
     __asm__ volatile ("invlpg (%0)" : : "r"((uintptr_t)address) : "memory");
@@ -105,9 +127,10 @@ void vmm_initialize(void)
 {
     uint32_t low, high;
     __asm__ volatile ("rdmsr" : "=a"(low), "=d"(high) : "c"(0xC0000080));
-    nx_enabled = (high & (1U << 3)) != 0;
+    nx_enabled = (low & (1U << 11)) != 0;
     owned_table_count = 0;
-    vmm_ready = (read_cr3() & PAGE_MASK) != 0;
+    kernel_root = read_cr3() & PAGE_MASK;
+    vmm_ready = kernel_root != 0;
 }
 
 int vmm_map_page(uint64_t virtual_address, uint64_t physical_address, uint64_t flags)
@@ -215,16 +238,16 @@ uint64_t vmm_get_physical_address(uint64_t virtual_address)
     return (leaf & PAGE_MASK) | (virtual_address & 0xFFFULL);
 }
 
-/* Validate that every page in a range is present and user-accessible. */
-int vmm_user_range_valid(uint64_t address, size_t length)
+static int user_range_valid_in_root(uint64_t root, uint64_t address,
+                                    size_t length, int writable)
 {
     if (length == 0) return 1;
-    if (!vmm_ready || !is_canonical(address) ||
+    if (!vmm_ready || !root || !is_canonical(address) ||
         length - 1 > UINT64_MAX - address) return 0;
     uint64_t end = address + (uint64_t)length - 1;
     if (!is_canonical(end)) return 0;
 
-    uint64_t *pml4 = (uint64_t *)(uintptr_t)(read_cr3() & PAGE_MASK);
+    uint64_t *pml4 = (uint64_t *)(uintptr_t)(root & PAGE_MASK);
     uint64_t page = address & ~0xFFFULL;
     uint64_t last = end & ~0xFFFULL;
     for (;;) {
@@ -233,17 +256,212 @@ int vmm_user_range_valid(uint64_t address, size_t length)
         unsigned i2 = (unsigned)((page >> 21) & 0x1FF);
         unsigned i1 = (unsigned)((page >> 12) & 0x1FF);
         uint64_t e4 = pml4[i4];
-        if (!(e4 & ENTRY_PRESENT) || !(e4 & ENTRY_USER)) return 0;
+        if (!(e4 & ENTRY_PRESENT) || !(e4 & ENTRY_USER) ||
+            (writable && !(e4 & ENTRY_WRITE))) return 0;
         uint64_t e3 = table_from_entry(e4)[i3];
-        if (!(e3 & ENTRY_PRESENT) || !(e3 & ENTRY_USER)) return 0;
-        if (e3 & ENTRY_HUGE) return 0; /* User buffers must use 4 KiB leaves. */
+        if (!(e3 & ENTRY_PRESENT) || !(e3 & ENTRY_USER) ||
+            (writable && !(e3 & ENTRY_WRITE))) return 0;
+        if (e3 & ENTRY_HUGE) return 0;
         uint64_t e2 = table_from_entry(e3)[i2];
-        if (!(e2 & ENTRY_PRESENT) || !(e2 & ENTRY_USER)) return 0;
+        if (!(e2 & ENTRY_PRESENT) || !(e2 & ENTRY_USER) ||
+            (writable && !(e2 & ENTRY_WRITE))) return 0;
         if (e2 & ENTRY_HUGE) return 0;
         uint64_t e1 = table_from_entry(e2)[i1];
-        if (!(e1 & ENTRY_PRESENT) || !(e1 & ENTRY_USER)) return 0;
+        if (!(e1 & ENTRY_PRESENT) || !(e1 & ENTRY_USER) ||
+            (writable && !(e1 & ENTRY_WRITE))) return 0;
         if (page == last) break;
         page += 0x1000ULL;
     }
     return 1;
+}
+
+/* Validate that every page in a range is present and user-accessible. */
+int vmm_user_range_valid(uint64_t address, size_t length)
+{
+    return user_range_valid_in_root(read_cr3() & PAGE_MASK, address, length, 0);
+}
+
+int vmm_user_range_writable(uint64_t address, size_t length)
+{
+    return user_range_valid_in_root(read_cr3() & PAGE_MASK, address, length, 1);
+}
+
+int vmm_user_address_space_range_valid(const vmm_user_address_space_t *space,
+                                       uint64_t address, size_t length,
+                                       int writable)
+{
+    if (!space)
+        return 0;
+    return user_range_valid_in_root(space->root, address, length, writable);
+}
+
+int vmm_copy_from_user(void *destination, uint64_t source, size_t length)
+{
+    if (length == 0) return 1;
+    if (!destination) return 0;
+
+    uint64_t flags = irq_save();
+    if (!vmm_user_range_valid(source, length)) {
+        irq_restore(flags);
+        return 0;
+    }
+
+    int copied = copy_from_user_asm(destination,
+                                    (const void *)(uintptr_t)source, length);
+    irq_restore(flags);
+    return copied;
+}
+
+int vmm_copy_to_user(uint64_t destination, const void *source, size_t length)
+{
+    if (length == 0) return 1;
+    if (!source) return 0;
+
+    uint64_t flags = irq_save();
+    if (!vmm_user_range_writable(destination, length)) {
+        irq_restore(flags);
+        return 0;
+    }
+
+    int copied = copy_to_user_asm((void *)(uintptr_t)destination, source, length);
+    irq_restore(flags);
+    return copied;
+}
+
+static uint64_t *space_allocate_table(vmm_user_address_space_t *space)
+{
+    if (space->table_page_count >= VMM_USER_SPACE_MAX_TABLES)
+        return 0;
+    uint64_t page = allocate_table_page();
+    if (!page)
+        return 0;
+    space->table_pages[space->table_page_count++] = page;
+    zero_page(page);
+    return (uint64_t *)(uintptr_t)page;
+}
+
+int vmm_user_address_space_create(vmm_user_address_space_t *space)
+{
+    if (!vmm_ready || !space)
+        return 0;
+
+    uint64_t flags = irq_save();
+    for (size_t i = 0; i < sizeof(*space); ++i)
+        ((uint8_t *)space)[i] = 0;
+
+    uint64_t *root = space_allocate_table(space);
+    if (!root) {
+        irq_restore(flags);
+        return 0;
+    }
+    space->root = (uint64_t)(uintptr_t)root;
+
+    const uint64_t *kernel = (const uint64_t *)(uintptr_t)kernel_root;
+    for (size_t i = 0; i < 512; ++i)
+        root[i] = kernel[i];
+
+    if (root[1] & ENTRY_PRESENT) {
+        for (size_t i = space->table_page_count; i > 0; --i)
+            release_table_page(space->table_pages[i - 1]);
+        for (size_t i = 0; i < sizeof(*space); ++i)
+            ((uint8_t *)space)[i] = 0;
+        irq_restore(flags);
+        return 0;
+    }
+
+    irq_restore(flags);
+    return 1;
+}
+
+void *vmm_user_address_space_map_page(vmm_user_address_space_t *space,
+                                      uint64_t virtual_address, uint64_t flags)
+{
+    if (!vmm_ready || !space || !space->root ||
+        (virtual_address & 0xFFFULL) ||
+        ((virtual_address >> 39) & 0x1FF) != 1 ||
+        !is_canonical(virtual_address) ||
+        !(flags & VMM_USER) || (flags & VMM_NO_EXECUTE && !nx_enabled) ||
+        space->user_page_count >= VMM_USER_SPACE_MAX_PAGES)
+        return 0;
+
+    uint64_t irq = irq_save();
+    uint64_t *parent = (uint64_t *)(uintptr_t)space->root;
+    const unsigned indices[3] = {
+        (unsigned)((virtual_address >> 39) & 0x1FF),
+        (unsigned)((virtual_address >> 30) & 0x1FF),
+        (unsigned)((virtual_address >> 21) & 0x1FF)
+    };
+
+    for (unsigned level = 0; level < 3; ++level) {
+        uint64_t entry = parent[indices[level]];
+        if (!(entry & ENTRY_PRESENT)) {
+            uint64_t *child = space_allocate_table(space);
+            if (!child) {
+                irq_restore(irq);
+                return 0;
+            }
+            parent[indices[level]] = (uint64_t)(uintptr_t)child |
+                                    ENTRY_PRESENT | ENTRY_WRITE | ENTRY_USER;
+            parent = child;
+        } else {
+            if (entry & ENTRY_HUGE) {
+                irq_restore(irq);
+                return 0;
+            }
+            parent[indices[level]] = entry | ENTRY_WRITE | ENTRY_USER;
+            parent = table_from_entry(entry);
+        }
+    }
+
+    unsigned leaf_index = (unsigned)((virtual_address >> 12) & 0x1FF);
+    if (parent[leaf_index] & ENTRY_PRESENT) {
+        irq_restore(irq);
+        return 0;
+    }
+
+    uint64_t page = pmm_allocate_page();
+    if (!page) {
+        irq_restore(irq);
+        return 0;
+    }
+    zero_page(page);
+    parent[leaf_index] = page | (flags & (0xFFFULL | ENTRY_NX)) | ENTRY_PRESENT;
+    space->user_pages[space->user_page_count++] = page;
+    if (read_cr3() == space->root)
+        invalidate(virtual_address);
+    irq_restore(irq);
+    return (void *)(uintptr_t)page;
+}
+
+int vmm_user_address_space_destroy(vmm_user_address_space_t *space)
+{
+    if (!space || !space->root || read_cr3() == space->root)
+        return 0;
+
+    uint64_t flags = irq_save();
+    if (read_cr3() == space->root) {
+        irq_restore(flags);
+        return 0;
+    }
+
+    for (size_t i = 0; i < space->user_page_count; ++i)
+        pmm_free_page(space->user_pages[i]);
+    for (size_t i = space->table_page_count; i > 0; --i)
+        release_table_page(space->table_pages[i - 1]);
+    for (size_t i = 0; i < sizeof(*space); ++i)
+        ((uint8_t *)space)[i] = 0;
+
+    irq_restore(flags);
+    return 1;
+}
+
+void vmm_switch_address_space(uint64_t root)
+{
+    if (!vmm_ready)
+        return;
+    if (root == 0)
+        root = kernel_root;
+    if ((root & ~PAGE_MASK) != 0 || root >= PMM_MANAGED_LIMIT)
+        return;
+    write_cr3(root);
 }

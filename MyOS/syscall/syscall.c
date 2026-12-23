@@ -25,12 +25,6 @@ typedef struct {
     uint32_t x, y, color, scale;
 } user_text_request_t;
 
-static int user_range(uint64_t address, size_t length)
-{
-    return address != 0 && length != 0 &&
-           vmm_user_range_valid(address, length);
-}
-
 void syscall_initialize(void) { initialized = 1; }
 int syscall_is_initialized(void) { return initialized; }
 
@@ -41,10 +35,20 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
 
     switch (number) {
     case SYS_WRITE: {
-        const char *text = (const char *)(uintptr_t)arg1;
         size_t length = (size_t)arg2;
-        if (length > 65536 || (length && !user_range(arg1, length))) return -1;
-        for (size_t i = 0; i < length; ++i) terminal_putchar(text[i]);
+        if (length > 65536) return -1;
+        char buffer[256];
+        size_t offset = 0;
+        while (offset < length) {
+            size_t chunk = length - offset;
+            if (chunk > sizeof(buffer)) chunk = sizeof(buffer);
+            if (arg1 > UINT64_MAX - offset ||
+                !vmm_copy_from_user(buffer, arg1 + offset, chunk))
+                return -1;
+            for (size_t i = 0; i < chunk; ++i)
+                terminal_putchar(buffer[i]);
+            offset += chunk;
+        }
         return (int64_t)length;
     }
     case SYS_GET_TICKS:
@@ -68,21 +72,17 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
         if (!keyboard_has_input()) return -1;
         return (uint8_t)keyboard_read_char();
     case SYS_MOUSE_GET: {
-        if (!user_range(arg1, sizeof(mouse_state_t))) return -1;
         mouse_state_t state;
         mouse_get_state(&state);
-        *(mouse_state_t *)(uintptr_t)arg1 = state;
-        return 0;
+        return vmm_copy_to_user(arg1, &state, sizeof(state)) ? 0 : -1;
     }
     case SYS_FB_INFO: {
-        if (!user_range(arg1, sizeof(user_framebuffer_info_t))) return -1;
         user_framebuffer_info_t info = {
             framebuffer_get_width(), framebuffer_get_height(),
             framebuffer_get_pitch(), framebuffer_get_bpp(),
             (uint8_t)framebuffer_is_available(), {0, 0}
         };
-        *(user_framebuffer_info_t *)(uintptr_t)arg1 = info;
-        return 0;
+        return vmm_copy_to_user(arg1, &info, sizeof(info)) ? 0 : -1;
     }
     case SYS_FB_CLEAR:
         if (!framebuffer_is_available()) return -1;
@@ -97,16 +97,17 @@ int64_t syscall_dispatch(uint64_t number, uint64_t arg1, uint64_t arg2,
         return 0;
     case SYS_FB_TEXT: {
         if (!framebuffer_is_available() ||
-            !user_range(arg1, sizeof(user_text_request_t))) return -1;
-        user_text_request_t request =
-            *(const user_text_request_t *)(uintptr_t)arg1;
+            arg1 == 0) return -1;
+        user_text_request_t request;
+        if (!vmm_copy_from_user(&request, arg1, sizeof(request)))
+            return -1;
         if (!request.text || request.length == 0 || request.length > 256 ||
-            request.scale == 0 || request.scale > 8 ||
-            !user_range((uint64_t)(uintptr_t)request.text, (size_t)request.length))
+            request.scale == 0 || request.scale > 8)
             return -1;
         char text[257];
-        for (size_t i = 0; i < (size_t)request.length; ++i)
-            text[i] = request.text[i];
+        if (!vmm_copy_from_user(text, (uint64_t)(uintptr_t)request.text,
+                                (size_t)request.length))
+            return -1;
         text[request.length] = '\0';
         framebuffer_draw_text(request.x, request.y, text, request.color, request.scale);
         return (int64_t)request.length;

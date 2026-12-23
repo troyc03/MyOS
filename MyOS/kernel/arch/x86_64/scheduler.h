@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct user_process;
+
 typedef void (*task_entry_t)(void *argument);
 
 typedef enum {
@@ -22,8 +24,10 @@ typedef struct {
 
 void scheduler_initialize(void);
 int scheduler_start_task(const char *name, task_entry_t entry, void *argument);
+int scheduler_start_user_process(struct user_process *process, const char *name,
+                                uint64_t entry_point, uint64_t user_stack);
 void scheduler_sleep(uint64_t ticks);
-void scheduler_exit_current(void);
+void scheduler_exit_current(void) __attribute__((noreturn));
 uint64_t scheduler_on_timer(uint64_t saved_stack);
 size_t scheduler_get_task_count(void);
 int scheduler_get_task_info(size_t index, task_info_t *info);

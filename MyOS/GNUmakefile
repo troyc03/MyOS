@@ -51,7 +51,9 @@ OBJECTS = \
 	build/interrupts.o \
 	build/scheduler.o \
 	build/schedtest.o \
-	build/pic.o
+	build/pic.o \
+	build/user_process.o \
+	build/user_demo.o
 
 .PHONY: all check run clean
 all: $(ISO)
@@ -110,6 +112,10 @@ build/schedtest.o: kernel/arch/x86_64/schedtest.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
 build/pic.o: kernel/arch/x86_64/pic.c | build
 	$(CC) $(CFLAGS) -c $< -o $@
+build/user_process.o: kernel/process/user_process.c | build
+	$(CC) $(CFLAGS) -c $< -o $@
+build/user_demo.o: user/demo.asm | build
+	$(ASM) $(ASMFLAGS) $< -o $@
 
 $(KERNEL): $(OBJECTS) linker.ld | build
 	$(LD) $(LDFLAGS) -T linker.ld -o $@ $(OBJECTS)

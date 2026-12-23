@@ -17,16 +17,23 @@ make run
 The ISO is written to `build/myos.iso`. At the `MyOS>` prompt, use `help` to
 see available commands. `cpuinfo` reports CPUID vendor/model information;
 `meminfo` reports usable physical-memory ranges from the Multiboot2 map.
-`meminfo` does not report free memory because a physical-page allocator is
-not implemented yet.
 
 At startup, GRUB displays a menu with MyOS as the default entry and boots it
 after five seconds if no selection is made.
 
+## Ring 3 demo
+
+Run `userdemo` from the shell to start a small embedded program in Ring 3. It
+uses a private user address-space root with separate user code and stack pages,
+prints through `SYS_WRITE`, and exits through `SYS_EXIT`. Kernel mappings are
+shared but remain supervisor-only. User syscall buffers are validated and
+copied through kernel helpers before use. This is a fixed demonstration, not
+an ELF loader or a general process API.
+
 ## Prototype limits
 
-The filesystem, heap, virtual-memory, and physical-memory files are currently
-scaffolding, not working subsystems. The current page tables identity-map only
-the first 1 GiB, and the terminal expects VGA text mode. This is a development
-starting point, not a general-purpose or secure operating system.
+The filesystem and heap remain prototype implementations. PMM/VMM support
+basic physical-page allocation and mapping, but the boot page tables identity
+map only the first 4 GiB. The Ring 3 path is limited to the fixed demo program;
+it is not a general ELF loader or general-purpose operating system.
 

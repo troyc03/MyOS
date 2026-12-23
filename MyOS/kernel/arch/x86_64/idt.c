@@ -5,6 +5,7 @@ extern void irq0_stub(void);
 extern void irq1_stub(void);
 extern void irq12_stub(void);
 extern void syscall_stub(void);
+extern void (*exception_stub_table[])(void);
 extern void idt_load(uint64_t pointer);
 
 struct __attribute__((packed)) idt_entry {
@@ -45,6 +46,11 @@ void idt_initialize(void)
         idt[i].offset_high = 0;
         idt[i].reserved = 0;
     }
+
+    for (uint32_t vector = 0; vector < 32; ++vector)
+        idt_set_gate((uint8_t)vector,
+                     (uint64_t)(uintptr_t)exception_stub_table[vector],
+                     IDT_INTERRUPT_GATE);
 
     idt_set_gate(32, (uint64_t)irq0_stub, IDT_INTERRUPT_GATE);
     idt_set_gate(33, (uint64_t)irq1_stub, IDT_INTERRUPT_GATE);

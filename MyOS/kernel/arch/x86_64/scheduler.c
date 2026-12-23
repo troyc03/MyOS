@@ -4,6 +4,9 @@
 #include "scheduler.h"
 #include "drivers/timer.h"
 #include "gdt.h"
+#include "memory/vmm.h"
+#include "process/user_process.h"
+#include "terminal/terminal.h"
 
 #define MAX_TASKS 16
 #define TASK_STACK_SIZE 16384
@@ -17,6 +20,8 @@ struct task {
     uint64_t wake_tick;
     task_entry_t entry;
     void *argument;
+    uint64_t address_space;
+    user_process_t *process;
     char name[16];
 };
 
@@ -80,6 +85,8 @@ void scheduler_initialize(void)
         tasks[i].wake_tick = 0;
         tasks[i].entry = 0;
         tasks[i].argument = 0;
+        tasks[i].address_space = 0;
+        tasks[i].process = 0;
         tasks[i].name[0] = '\0';
     }
 
@@ -125,6 +132,63 @@ int scheduler_start_task(const char *name, task_entry_t entry, void *argument)
     task->wake_tick = 0;
     task->entry = entry;
     task->argument = argument;
+    task->address_space = 0;
+    task->process = 0;
+    copy_name(task->name, name);
+    if (slot >= task_slots) task_slots = slot + 1;
+
+    int pid = (int)task->pid;
+    irq_restore(flags);
+    return pid;
+}
+
+int scheduler_start_user_process(user_process_t *process, const char *name,
+                                 uint64_t entry_point, uint64_t user_stack)
+{
+    if (!scheduler_ready || !process || !process->address_space.root ||
+        !entry_point || user_stack < sizeof(uint64_t))
+        return -1;
+
+    uint64_t flags = irq_save();
+    if (process->state != USER_PROCESS_LOADING ||
+        !vmm_user_address_space_range_valid(&process->address_space,
+                                            entry_point, 1, 0) ||
+        !vmm_user_address_space_range_valid(&process->address_space,
+                                            user_stack - sizeof(uint64_t),
+                                            sizeof(uint64_t), 1)) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    size_t slot;
+    for (slot = 1; slot < MAX_TASKS; ++slot)
+        if (tasks[slot].state == TASK_UNUSED || tasks[slot].state == TASK_DEAD)
+            break;
+    if (slot == MAX_TASKS) {
+        irq_restore(flags);
+        return -1;
+    }
+
+    struct task *task = &tasks[slot];
+    uintptr_t stack_top = (uintptr_t)task_stack_top(slot);
+    uintptr_t *frame = (uintptr_t *)(stack_top - 21 * sizeof(uint64_t));
+    for (size_t i = 0; i < 15; ++i) frame[i] = 0;
+    frame[15] = (uintptr_t)entry_point;
+    frame[16] = GDT_USER_CODE_SELECTOR;
+    frame[17] = INITIAL_RFLAGS;
+    frame[18] = (uintptr_t)user_stack;
+    frame[19] = GDT_USER_DATA_SELECTOR;
+
+    task->pid = next_pid++;
+    task->state = TASK_READY;
+    task->saved_stack = (uint64_t)(uintptr_t)frame;
+    task->wake_tick = 0;
+    task->entry = 0;
+    task->argument = 0;
+    task->address_space = process->address_space.root;
+    task->process = process;
+    process->pid = task->pid;
+    process->state = USER_PROCESS_READY;
     copy_name(task->name, name);
     if (slot >= task_slots) task_slots = slot + 1;
 
@@ -145,6 +209,8 @@ void scheduler_sleep(uint64_t ticks)
     size_t sleeping_slot = current_task;
     tasks[sleeping_slot].wake_tick = timer_get_ticks() + ticks;
     tasks[sleeping_slot].state = TASK_SLEEPING;
+    if (tasks[sleeping_slot].process)
+        tasks[sleeping_slot].process->state = USER_PROCESS_SLEEPING;
     while (tasks[sleeping_slot].state == TASK_SLEEPING)
         __asm__ volatile ("sti; hlt" ::: "memory");
     irq_restore(flags);
@@ -153,8 +219,11 @@ void scheduler_sleep(uint64_t ticks)
 void scheduler_exit_current(void)
 {
     uint64_t flags = irq_save();
-    if (current_task != 0)
+    if (current_task != 0) {
         tasks[current_task].state = TASK_DEAD;
+        if (tasks[current_task].process)
+            tasks[current_task].process->state = USER_PROCESS_DEAD;
+    }
     irq_restore(flags);
     for (;;) __asm__ volatile ("sti; hlt" ::: "memory");
 }
@@ -171,27 +240,49 @@ uint64_t scheduler_on_timer(uint64_t saved_stack)
 
     uint64_t now = timer_get_ticks();
     for (size_t i = 0; i < task_slots; ++i) {
-        if (tasks[i].state == TASK_SLEEPING && tasks[i].wake_tick <= now)
+        if (tasks[i].state == TASK_SLEEPING && tasks[i].wake_tick <= now) {
             tasks[i].state = TASK_READY;
+            if (tasks[i].process)
+                tasks[i].process->state = USER_PROCESS_READY;
+        }
     }
 
     struct task *current = &tasks[current_task];
     current->saved_stack = saved_stack;
-    if (current->state == TASK_RUNNING)
+    if (current->state == TASK_RUNNING) {
         current->state = TASK_READY;
+        if (current->process)
+            current->process->state = USER_PROCESS_READY;
+    }
+
+    user_process_t *dead_process =
+        current->state == TASK_DEAD ? current->process : 0;
 
     for (size_t step = 1; step <= MAX_TASKS; ++step) {
         size_t candidate = (current_task + step) % MAX_TASKS;
         if (tasks[candidate].state == TASK_READY && tasks[candidate].saved_stack) {
             current_task = candidate;
             tasks[candidate].state = TASK_RUNNING;
+            if (tasks[candidate].process)
+                tasks[candidate].process->state = USER_PROCESS_RUNNING;
+            vmm_switch_address_space(tasks[candidate].address_space);
             if (candidate == 0) gdt_reset_kernel_stack();
             else gdt_set_kernel_stack(task_stack_top(candidate));
+            if (dead_process) {
+                if (!user_process_release(dead_process)) {
+                    terminal_writeline("[FATAL] Could not release exited user process.");
+                    for (;;)
+                        __asm__ volatile ("cli; hlt" ::: "memory");
+                }
+                current->process = 0;
+                current->address_space = 0;
+            }
             return tasks[candidate].saved_stack;
         }
     }
 
-    current->state = TASK_RUNNING;
+    if (current->state == TASK_READY)
+        current->state = TASK_RUNNING;
     if (current_task == 0) gdt_reset_kernel_stack();
     else gdt_set_kernel_stack(task_stack_top(current_task));
     return saved_stack;

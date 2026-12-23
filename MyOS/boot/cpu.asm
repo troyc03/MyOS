@@ -44,4 +44,37 @@ user_mode_enter:
     push rdi
     iretq
 
+global copy_from_user_asm
+global copy_to_user_asm
+global user_copy_from_start
+global user_copy_from_end
+global user_copy_from_fixup
+global user_copy_to_start
+global user_copy_to_end
+global user_copy_to_fixup
+
+copy_from_user_asm:
+    mov rcx, rdx
+    cld
+user_copy_from_start:
+    rep movsb
+user_copy_from_end:
+    mov eax, 1
+    ret
+user_copy_from_fixup:
+    xor eax, eax
+    ret
+
+copy_to_user_asm:
+    mov rcx, rdx
+    cld
+user_copy_to_start:
+    rep movsb
+user_copy_to_end:
+    mov eax, 1
+    ret
+user_copy_to_fixup:
+    xor eax, eax
+    ret
+
 section .note.GNU-stack noalloc noexec nowrite progbits

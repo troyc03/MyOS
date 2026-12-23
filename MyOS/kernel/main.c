@@ -72,7 +72,7 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info)
     );
 
     terminal_writeline("===================================");
-    terminal_writeline("              MyOS v0.5            ");
+    terminal_writeline("              MyOS v0.8           ");
     terminal_writeline("===================================");
 
     terminal_set_color(
@@ -160,7 +160,7 @@ void kernel_main(uint32_t multiboot_magic, uint32_t multiboot_info)
         TERMINAL_COLOR_BLACK
     );
 
-    terminal_writeline("Welcome to MyOS (v0.5)!");
+    terminal_writeline("Welcome to MyOS (v0.8)!");
 
     terminal_set_color(
         TERMINAL_COLOR_LIGHT_GREY,

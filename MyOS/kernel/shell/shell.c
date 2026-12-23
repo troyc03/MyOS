@@ -16,6 +16,7 @@
 #include "memory/vmm.h"
 #include "arch/x86_64/scheduler.h"
 #include "arch/x86_64/schedtest.h"
+#include "process/user_process.h"
 
 #define INPUT_BUFFER_SIZE 128
 
@@ -120,6 +121,7 @@ static void command_help(void)
     terminal_writeline("  threads  - List kernel tasks");
     terminal_writeline("  schedtest - Start three scheduler test workers");
     terminal_writeline("  schedreport - Show scheduler worker counters");
+    terminal_writeline("  userdemo - Run the isolated Ring 3 demo program");
     terminal_writeline("  sysinfo  - Display a detailed system summary");
     terminal_writeline("  neofetch - Display MyOS system information and logo");
     terminal_writeline("  snake    - Open the Snake game window");
@@ -332,7 +334,7 @@ static void command_sysinfo(void)
     terminal_set_color(TERMINAL_COLOR_LIGHT_GREY, TERMINAL_COLOR_BLACK);
 
     terminal_write("Operating System : MyOS\n");
-    terminal_write("Version          : 0.5\n");
+    terminal_write("Version          : 0.8\n");
     terminal_write("Architecture     : x86_64\n");
     terminal_write("Boot Protocol    : Multiboot2\n");
     terminal_write("Bootloader       : GRUB 2\n");
@@ -406,7 +408,7 @@ static void command_neofetch(void)
     terminal_writeline("==========================");
     terminal_writeline(" M   M  Y   Y  OOOO  SSSS       MyOS");
     terminal_writeline(" MM MM   Y Y  O    O S          ------------------------");
-    terminal_writeline(" M M M    Y   O    O  SSS       OS: MyOS v0.5");
+    terminal_writeline(" M M M    Y   O    O  SSS       OS: MyOS v0.8");
     terminal_writeline(" M   M    Y   O    O     S      Host: x86_64 PC");
     terminal_writeline(" M   M    Y   O    O     S      Kernel: MyOS-v2.0.2.6-generic");
     terminal_writeline(" M   M    Y    OOOO  SSSS       Boot: GRUB 2 / Multiboot2");
@@ -632,6 +634,19 @@ static void command_schedtest(void)
         terminal_writeline("Could not start all test workers; task slots may be full.");
 }
 
+static void command_userdemo(void)
+{
+    int pid = user_process_start_demo();
+    if (pid < 0) {
+        terminal_writeline("Could not start the Ring 3 demo process.");
+        return;
+    }
+
+    terminal_write("Started Ring 3 demo process PID ");
+    print_number((uint32_t)pid);
+    terminal_writeline("");
+}
+
 static void command_schedreport(void)
 {
     if (!schedtest_is_running()) {
@@ -730,6 +745,9 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "schedreport"))
         command_schedreport();
+
+    else if (string_equals(command, "userdemo"))
+        command_userdemo();
 
     else if (string_equals(command, "pmm"))
         command_pmm();
