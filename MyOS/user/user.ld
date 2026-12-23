@@ -12,25 +12,25 @@ SECTIONS
 {
     . = 0x0000008000000000;
 
-    .text : ALIGN(16)
+    .text ALIGN(16) :
     {
         KEEP(*(.text.startup))
         *(.text .text.*)
     } :text
 
-    .rodata : ALIGN(16)
+    .rodata ALIGN(16) :
     {
         *(.rodata .rodata.*)
     } :text
 
     . = ALIGN(0x1000);
 
-    .data : ALIGN(16)
+    .data ALIGN(16) :
     {
         *(.data .data.*)
     } :data
 
-    .bss : ALIGN(16)
+    .bss ALIGN(16) :
     {
         *(COMMON)
         *(.bss .bss.*)
