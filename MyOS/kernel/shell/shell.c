@@ -13,6 +13,7 @@
 
 #include "memory/meminfo.h"
 #include "memory/pmm.h"
+#include "memory/vmm.h"
 #include "arch/x86_64/scheduler.h"
 #include "arch/x86_64/schedtest.h"
 
@@ -115,6 +116,7 @@ static void command_help(void)
     terminal_writeline("  meminfo  - Show usable physical memory");
     terminal_writeline("  pmm      - Show physical page allocator statistics");
     terminal_writeline("  pmmtest  - Test physical page allocation and freeing");
+    terminal_writeline("  vmmtest  - Test virtual page mapping and translation");
     terminal_writeline("  threads  - List kernel tasks");
     terminal_writeline("  schedtest - Start three scheduler test workers");
     terminal_writeline("  schedreport - Show scheduler worker counters");
@@ -529,6 +531,76 @@ static void command_pmmtest(void)
         terminal_writeline("PMM TEST: FAIL (see allocator state and rerun after reboot).");
 }
  
+static void command_vmmtest(void)
+{
+    /* 4 GiB is outside the boot identity map and remains canonical. */
+    const uint64_t test_virtual = 0x0000000100000000ULL;
+    uint64_t test_physical;
+    uint64_t translated;
+    uint64_t flags;
+    int mapped = 0;
+    int passed = 1;
+
+    test_physical = pmm_allocate_page();
+    if (!test_physical) {
+        terminal_writeline("VMM TEST: FAIL (could not allocate backing page).");
+        return;
+    }
+
+    /* Keep page-table edits and the temporary mapping atomic. */
+    __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
+
+    if (!vmm_map_page(test_virtual, test_physical,
+                      VMM_PRESENT | VMM_WRITABLE | VMM_USER))
+        passed = 0;
+    else
+        mapped = 1;
+
+    if (mapped) {
+        translated = vmm_get_physical_address(test_virtual + 123);
+        if (translated != test_physical + 123)
+            passed = 0;
+
+        /* Confirm the temporary virtual address accesses the backing page. */
+        volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)test_virtual;
+        words[0] = 0x564D4D5445535431ULL;
+        words[511] = 0x564D4D5445535432ULL;
+        if (words[0] != 0x564D4D5445535431ULL ||
+            words[511] != 0x564D4D5445535432ULL)
+            passed = 0;
+
+        if (!vmm_user_range_valid(test_virtual, 4096) ||
+            vmm_user_range_valid(test_virtual, 8192))
+            passed = 0;
+
+        /* A second mapping at the same virtual address must be rejected. */
+        if (vmm_map_page(test_virtual, test_physical,
+                         VMM_PRESENT | VMM_WRITABLE | VMM_USER))
+            passed = 0;
+
+        vmm_unmap_page(test_virtual);
+        if (vmm_get_physical_address(test_virtual) != 0)
+            passed = 0;
+    }
+
+    /* Reject malformed and non-canonical mapping requests. */
+    if (vmm_map_page(test_virtual + 1, test_physical, VMM_WRITABLE) ||
+        vmm_map_page(test_virtual + 4096, test_physical + 1, VMM_WRITABLE) ||
+        vmm_map_page(0x0000800000000000ULL, test_physical, VMM_WRITABLE) ||
+        vmm_map_page(test_virtual + 4096, PMM_MANAGED_LIMIT, VMM_WRITABLE))
+        passed = 0;
+
+    pmm_free_page(test_physical);
+
+    if (flags & (1ULL << 9))
+        __asm__ volatile ("sti" ::: "memory");
+
+    if (passed)
+        terminal_writeline("VMM TEST: PASS (map, translate, access, user-range, duplicate, invalid, unmap).");
+    else
+        terminal_writeline("VMM TEST: FAIL (reboot before rerunning; inspect page-table state).");
+}
+
 static void command_threads(void)
 {
     size_t count = scheduler_get_task_count();
@@ -666,6 +738,9 @@ void shell_execute(const char *command)
 
     else if (string_equals(command, "pmmtest"))
         command_pmmtest();
+
+    else if (string_equals(command, "vmmtest"))
+        command_vmmtest();
 
     else if (string_equals(command, "sysinfo"))
         command_sysinfo();
