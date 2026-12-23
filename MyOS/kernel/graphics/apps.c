@@ -9,6 +9,7 @@
 #include "drivers/timer.h"
 #include "arch/x86_64/scheduler.h"
 #include "memory/pmm.h"
+#include "fs/vfs.h"
 
 static int window_open;
 static const char *active_name;
@@ -359,6 +360,168 @@ done:
     terminal_redraw();
 }
 
+
+
+#define FM_MAX_ENTRIES VFS_MAX_FILES
+#define FM_VISIBLE_ROWS 12
+
+static vfs_dirent_t fm_entries[FM_MAX_ENTRIES];
+static uint32_t fm_count;
+static uint32_t fm_selected;
+static char fm_path[VFS_PATH_MAX + 1];
+
+static void fm_copy(char *dst, const char *src, uint32_t cap)
+{
+    uint32_t i = 0;
+    while (i + 1 < cap && src[i]) { dst[i] = src[i]; ++i; }
+    dst[i] = '\0';
+}
+
+static void fm_join_path(char *out, const char *name)
+{
+    uint32_t n = 0;
+    while (fm_path[n] && n < VFS_PATH_MAX) { out[n] = fm_path[n]; ++n; }
+    if (n > 1 && n < VFS_PATH_MAX) out[n++] = '/';
+    uint32_t i = 0;
+    while (name[i] && n < VFS_PATH_MAX) out[n++] = name[i++];
+    out[n] = '\0';
+}
+
+static void fm_refresh(void)
+{
+    fm_count = 0;
+    fm_selected = 0;
+    int fd = vfs_open(fm_path, VFS_READ);
+    if (fd < 0) return;
+    while (fm_count < FM_MAX_ENTRIES &&
+           vfs_readdir(fd, fm_count, &fm_entries[fm_count]) > 0)
+        ++fm_count;
+    vfs_close(fd);
+}
+
+static void fm_draw(void)
+{
+    draw_base("MYOS FILE MANAGER");
+    framebuffer_draw_text(win_x + 20, win_y + 45, "LOCATION", MUTED, 1);
+    framebuffer_draw_text(win_x + 90, win_y + 45, fm_path, WHITE, 1);
+    framebuffer_draw_rectangle(win_x + 18, win_y + 65, win_w - 36, 1, TITLE);
+    framebuffer_draw_text(win_x + 30, win_y + 75, "NAME", MUTED, 1);
+    framebuffer_draw_text(win_x + 370, win_y + 75, "TYPE", MUTED, 1);
+    framebuffer_draw_text(win_x + 445, win_y + 75, "SIZE", MUTED, 1);
+
+    uint32_t first = fm_selected >= FM_VISIBLE_ROWS ? fm_selected - FM_VISIBLE_ROWS + 1 : 0;
+    for (uint32_t row = 0; row < FM_VISIBLE_ROWS; ++row) {
+        uint32_t index = first + row;
+        uint32_t y = win_y + 98 + row * 19;
+        if (index >= fm_count) break;
+        if (index == fm_selected)
+            framebuffer_draw_rectangle(win_x + 22, y - 3, win_w - 44, 17, TITLE);
+        framebuffer_draw_text(win_x + 30, y, fm_entries[index].name,
+                              index == fm_selected ? WHITE : MUTED, 1);
+        framebuffer_draw_text(win_x + 370, y,
+            fm_entries[index].type == VFS_TYPE_DIRECTORY ? "<DIR>" : "FILE",
+            fm_entries[index].type == VFS_TYPE_DIRECTORY ? ACCENT : MUTED, 1);
+        char size[24];
+        number_string(fm_entries[index].size, size);
+        framebuffer_draw_text(win_x + 445, y, size, MUTED, 1);
+    }
+    if (!fm_count)
+        framebuffer_draw_text(win_x + 40, win_y + 112, "This directory is empty.", MUTED, 1);
+    framebuffer_draw_rectangle(win_x + 18, win_y + win_h - 53, win_w - 36, 1, TITLE);
+    framebuffer_draw_text(win_x + 25, win_y + win_h - 40,
+        "UP/DOWN SELECT  ENTER OPEN  BACKSPACE UP  R REFRESH  ESC CLOSE", MUTED, 1);
+    draw_mouse_cursor();
+}
+
+static void fm_preview_file(const char *path)
+{
+    char data[VFS_FILE_CAPACITY + 1];
+    int fd = vfs_open(path, VFS_READ);
+    if (fd < 0) return;
+    int32_t count = vfs_read(fd, data, VFS_FILE_CAPACITY);
+    vfs_close(fd);
+    if (count < 0) return;
+    data[count] = '\0';
+
+    draw_base("FILE PREVIEW");
+    framebuffer_draw_text(win_x + 20, win_y + 45, path, ACCENT, 1);
+    if (!count) {
+        framebuffer_draw_text(win_x + 20, win_y + 75, "(empty file)", MUTED, 1);
+    } else {
+        uint32_t x = win_x + 20, y = win_y + 72;
+        for (int32_t i = 0; i < count && y < win_y + win_h - 45; ++i) {
+            if (data[i] == '\n' || x > win_x + win_w - 35) {
+                x = win_x + 20; y += 12;
+                if (data[i] == '\n') continue;
+            }
+            char one[2] = { data[i], '\0' };
+            framebuffer_draw_text(x, y, one, WHITE, 1);
+            x += 8;
+        }
+    }
+    framebuffer_draw_text(win_x + 20, win_y + win_h - 30, "ESC OR ENTER TO RETURN", MUTED, 1);
+    while (1) {
+        if (keyboard_has_input()) {
+            char c = keyboard_read_char();
+            if (c == 27 || c == '\n') return;
+        }
+        wait_for_tick(timer_get_ticks() + 1);
+    }
+}
+
+void apps_launch_file_manager(void)
+{
+    if (!framebuffer_is_available()) return;
+    fm_copy(fm_path, "/", sizeof(fm_path));
+    fm_refresh();
+    window_open = 1;
+    active_name = "file manager";
+    uint8_t old_left = 0;
+    fm_draw();
+
+    for (;;) {
+        mouse_state_t mouse;
+        mouse_get_state(&mouse);
+        if (close_clicked(&mouse, old_left)) break;
+        old_left = mouse.left_button;
+        while (keyboard_has_input()) {
+            char c = keyboard_read_char();
+            if (c == 27) goto fm_done;
+            if (c == 'r' || c == 'R') { fm_refresh(); fm_draw(); }
+            else if (c == 'w' || c == 'W' || c == 'k') {
+                if (fm_selected) --fm_selected;
+                fm_draw();
+            } else if (c == 's' || c == 'S' || c == 'j') {
+                if (fm_selected + 1 < fm_count) ++fm_selected;
+                fm_draw();
+            } else if (c == '\b') {
+                if (fm_path[0] && fm_path[1]) {
+                    uint32_t n = 0;
+                    while (fm_path[n]) ++n;
+                    while (n > 1 && fm_path[n - 1] != '/') --n;
+                    if (n > 1) --n;
+                    fm_path[n] = '\0';
+                    fm_refresh(); fm_draw();
+                }
+            } else if (c == '\n' && fm_selected < fm_count) {
+                char path[VFS_PATH_MAX + 1];
+                fm_join_path(path, fm_entries[fm_selected].name);
+                if (fm_entries[fm_selected].type == VFS_TYPE_DIRECTORY) {
+                    fm_copy(fm_path, path, sizeof(fm_path));
+                    fm_refresh(); fm_draw();
+                } else {
+                    fm_preview_file(path);
+                    fm_draw();
+                }
+            }
+        }
+        wait_for_tick(timer_get_ticks() + 1);
+    }
+fm_done:
+    window_open = 0;
+    active_name = 0;
+    terminal_redraw();
+}
 
 #define CPU_GRAPH_SAMPLES 32
 #define CPU_GRAPH_INTERVAL 10
