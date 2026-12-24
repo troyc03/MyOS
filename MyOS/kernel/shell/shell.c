@@ -1,4 +1,3 @@
-
 #include <stdint.h>
 
 #include "shell.h"
@@ -319,6 +318,7 @@ static void get_cpu_vendor(char vendor[13])
         vendor[i + 4] = (char)(edx >> (i * 8));
         vendor[i + 8] = (char)(ecx >> (i * 8));
     }
+
     vendor[12] = '\0';
 }
 
@@ -344,9 +344,11 @@ static void command_sysinfo(void)
     terminal_write("Uptime           : ");
     print_formatted_uptime();
     terminal_putchar('\n');
+
     terminal_write("Timer Ticks      : ");
     print_number(timer_get_ticks());
     terminal_putchar('\n');
+
     terminal_write("Timer Frequency  : ");
     print_number(TIMER_FREQUENCY);
     terminal_writeline(" Hz");
@@ -360,9 +362,11 @@ static void command_sysinfo(void)
     if (meminfo_is_available())
     {
         uint64_t bytes = meminfo_get_usable_bytes();
+
         terminal_write("Usable Physical  : ");
         print_number(bytes / (1024 * 1024));
         terminal_writeline(" MiB");
+
         terminal_write("Usable Bytes     : ");
         print_number(bytes);
         terminal_putchar('\n');
@@ -382,11 +386,13 @@ static void command_sysinfo(void)
     {
         terminal_writeline("PMM Free Memory  : Unavailable");
     }
+
     terminal_writeline("");
     terminal_set_color(TERMINAL_COLOR_LIGHT_CYAN, TERMINAL_COLOR_BLACK);
     terminal_writeline("Devices");
     terminal_writeline("----------------------------------------");
     terminal_set_color(TERMINAL_COLOR_LIGHT_GREY, TERMINAL_COLOR_BLACK);
+
     terminal_writeline("Keyboard         : PS/2 driver");
     terminal_writeline("Mouse            : PS/2 driver (if detected)");
     terminal_writeline("Timer            : Programmable Interval Timer");
@@ -402,7 +408,6 @@ static void command_neofetch(void)
     char vendor[13];
     get_cpu_vendor(vendor);
 
-    /* Keep the logo to printable ASCII characters supported by VGA text mode. */
     terminal_set_color(TERMINAL_COLOR_LIGHT_CYAN, TERMINAL_COLOR_BLACK);
     terminal_writeline("\n");
     terminal_writeline("==========================");
@@ -414,14 +419,18 @@ static void command_neofetch(void)
     terminal_writeline(" M   M    Y    OOOO  SSSS       Boot: GRUB 2 / Multiboot2");
     terminal_writeline("==========================");
     terminal_writeline("\n");
+
     terminal_set_color(TERMINAL_COLOR_LIGHT_GREY, TERMINAL_COLOR_BLACK);
+
     terminal_write("                               CPU: ");
     terminal_writeline(vendor);
+
     terminal_write("                               Uptime: ");
     print_formatted_uptime();
     terminal_putchar('\n');
 
     terminal_write("                               Memory: ");
+
     if (meminfo_is_available())
     {
         print_number(meminfo_get_usable_bytes() / (1024 * 1024));
@@ -435,7 +444,8 @@ static void command_neofetch(void)
     terminal_write("                               Timer: ");
     print_number(TIMER_FREQUENCY);
     terminal_writeline(" Hz PIT");
-    terminal_writeline("                               Shell: MyOS-bash 0.8.0");
+
+    terminal_writeline("                               Shell: MyOS-bash 0.5.0");
     terminal_writeline("                               Display: VGA text mode");
 }
 
@@ -443,18 +453,23 @@ static void command_pmm(void)
 {
     uint64_t total = pmm_get_total_memory();
     uint64_t free_bytes = pmm_get_free_memory();
-    if (total == 0) {
+
+    if (total == 0)
+    {
         terminal_writeline("Physical Memory Manager is unavailable.");
         return;
     }
 
     terminal_writeline("Physical Memory Manager:");
+
     terminal_write("  Managed usable: ");
     print_number(total / (1024 * 1024));
     terminal_writeline(" MiB");
+
     terminal_write("  Free pages:     ");
     print_number(free_bytes / 4096);
     terminal_putchar('\n');
+
     terminal_write("  Free memory:    ");
     print_number(free_bytes / (1024 * 1024));
     terminal_writeline(" MiB");
@@ -463,64 +478,87 @@ static void command_pmm(void)
 static void command_pmmtest(void)
 {
     enum { TEST_PAGES = 4 };
+
     uint64_t pages[TEST_PAGES] = {0};
     uint64_t before = pmm_get_free_memory();
     uint64_t flags;
     int passed = 1;
 
-    if (before == 0) {
+    if (before == 0)
+    {
         terminal_writeline("PMM test: allocator unavailable.");
         return;
     }
 
-    /* Keep this short test atomic against the timer-driven scheduler. */
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
 
-    for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+    for (unsigned int i = 0; i < TEST_PAGES; ++i)
+    {
         pages[i] = pmm_allocate_page();
-        if (!pages[i] || (pages[i] & 0xFFFULL)) {
+
+        if (!pages[i] || (pages[i] & 0xFFFULL))
+        {
             passed = 0;
             break;
         }
-        for (unsigned int j = 0; j < i; ++j) {
+
+        for (unsigned int j = 0; j < i; ++j)
+        {
             if (pages[i] == pages[j])
                 passed = 0;
         }
     }
 
-    if (passed) {
-        for (unsigned int i = 0; i < TEST_PAGES; ++i) {
-            volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)pages[i];
+    if (passed)
+    {
+        for (unsigned int i = 0; i < TEST_PAGES; ++i)
+        {
+            volatile uint64_t *words =
+                (volatile uint64_t *)(uintptr_t)pages[i];
+
             for (unsigned int j = 0; j < 512; ++j)
+            {
                 words[j] = 0x4D594F53504D4D00ULL ^
-                           ((uint64_t)i << 32) ^ (uint64_t)j;
+                           ((uint64_t)i << 32) ^
+                           (uint64_t)j;
+            }
         }
 
-        for (unsigned int i = 0; i < TEST_PAGES; ++i) {
-            volatile uint64_t *words = (volatile uint64_t *)(uintptr_t)pages[i];
-            for (unsigned int j = 0; j < 512; ++j) {
-                uint64_t expected = 0x4D594F53504D4D00ULL ^
-                                    ((uint64_t)i << 32) ^ (uint64_t)j;
+        for (unsigned int i = 0; i < TEST_PAGES; ++i)
+        {
+            volatile uint64_t *words =
+                (volatile uint64_t *)(uintptr_t)pages[i];
+
+            for (unsigned int j = 0; j < 512; ++j)
+            {
+                uint64_t expected =
+                    0x4D594F53504D4D00ULL ^
+                    ((uint64_t)i << 32) ^
+                    (uint64_t)j;
+
                 if (words[j] != expected)
                     passed = 0;
             }
         }
     }
 
-    for (unsigned int i = 0; i < TEST_PAGES; ++i) {
+    for (unsigned int i = 0; i < TEST_PAGES; ++i)
+    {
         if (pages[i])
             pmm_free_page(pages[i]);
     }
 
-    /* Invalid and duplicate frees must not change the free-page count. */
     uint64_t after_free = pmm_get_free_memory();
-    pmm_free_page(1); /* Unaligned address. */
-    pmm_free_page(0); /* Reserved low memory. */
-    pmm_free_page(PMM_MANAGED_LIMIT); /* Outside the managed range. */
+
+    pmm_free_page(1);
+    pmm_free_page(0);
+    pmm_free_page(PMM_MANAGED_LIMIT);
+
     if (pages[0])
-        pmm_free_page(pages[0]); /* Duplicate free. */
+        pmm_free_page(pages[0]);
 
     uint64_t after_invalid = pmm_get_free_memory();
+
     if (after_free != before || after_invalid != after_free)
         passed = 0;
 
@@ -528,63 +566,114 @@ static void command_pmmtest(void)
         __asm__ volatile ("sti" ::: "memory");
 
     if (passed)
-        terminal_writeline("PMM TEST: PASS (allocate, align, isolate, read/write, free, reject invalid frees).");
+    {
+        terminal_writeline(
+            "PMM TEST: PASS (allocate, align, isolate, read/write, free, reject invalid frees)."
+        );
+    }
     else
-        terminal_writeline("PMM TEST: FAIL (see allocator state and rerun after reboot).");
+    {
+        terminal_writeline(
+            "PMM TEST: FAIL (see allocator state and rerun after reboot)."
+        );
+    }
 }
- 
+
 static void command_vmmtest(void)
 {
     enum { REPEAT = 32 };
+
     const uint64_t test_virtual = 0x0000000100000000ULL;
+
     uint64_t pages[REPEAT] = {0};
     uint64_t free_before = pmm_get_free_memory();
     uint64_t flags;
     int passed = 1;
 
-    /* Prevent timer-driven task switches while shared page tables are edited. */
     __asm__ volatile ("pushfq; popq %0; cli" : "=r"(flags) : : "memory");
 
-    for (unsigned int i = 0; i < REPEAT; ++i) {
+    for (unsigned int i = 0; i < REPEAT; ++i)
+    {
         pages[i] = pmm_allocate_page();
+
         if (!pages[i] ||
-            !vmm_map_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE,
-                          pages[i], VMM_PRESENT | VMM_WRITABLE | VMM_USER)) {
+            !vmm_map_page(
+                test_virtual + (uint64_t)i * PMM_PAGE_SIZE,
+                pages[i],
+                VMM_PRESENT | VMM_WRITABLE | VMM_USER
+            ))
+        {
             passed = 0;
             break;
         }
+
         volatile uint64_t *word =
-            (volatile uint64_t *)(uintptr_t)(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
+            (volatile uint64_t *)(uintptr_t)(
+                test_virtual + (uint64_t)i * PMM_PAGE_SIZE
+            );
+
         *word = 0x564D4D5245430000ULL | i;
+
         if (*word != (0x564D4D5245430000ULL | i))
             passed = 0;
-        if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != pages[i])
+
+        if (vmm_get_physical_address(
+                test_virtual + (uint64_t)i * PMM_PAGE_SIZE
+            ) != pages[i])
+        {
             passed = 0;
+        }
     }
 
-    for (unsigned int i = 0; i < REPEAT; ++i) {
-        if (pages[i]) {
-            vmm_unmap_page(test_virtual + (uint64_t)i * PMM_PAGE_SIZE);
-            if (vmm_get_physical_address(test_virtual + (uint64_t)i * PMM_PAGE_SIZE) != 0)
+    for (unsigned int i = 0; i < REPEAT; ++i)
+    {
+        if (pages[i])
+        {
+            vmm_unmap_page(
+                test_virtual + (uint64_t)i * PMM_PAGE_SIZE
+            );
+
+            if (vmm_get_physical_address(
+                    test_virtual + (uint64_t)i * PMM_PAGE_SIZE
+                ) != 0)
+            {
                 passed = 0;
+            }
+
             pmm_free_page(pages[i]);
         }
     }
 
-    /* Repeat the whole sequence to expose leaks across reuse cycles. */
-    for (unsigned int cycle = 0; cycle < 8 && passed; ++cycle) {
+    for (unsigned int cycle = 0; cycle < 8 && passed; ++cycle)
+    {
         uint64_t backing = pmm_allocate_page();
-        if (!backing) { passed = 0; break; }
+
+        if (!backing)
+        {
+            passed = 0;
+            break;
+        }
+
         uint64_t address = test_virtual + 0x200000ULL;
-        if (!vmm_map_page(address, backing, VMM_PRESENT | VMM_WRITABLE)) {
+
+        if (!vmm_map_page(
+                address,
+                backing,
+                VMM_PRESENT | VMM_WRITABLE
+            ))
+        {
             pmm_free_page(backing);
             passed = 0;
             break;
         }
+
         vmm_unmap_page(address);
+
         if (vmm_get_physical_address(address) != 0)
             passed = 0;
+
         pmm_free_page(backing);
+
         if (pmm_get_free_memory() != free_before)
             passed = 0;
     }
@@ -596,29 +685,46 @@ static void command_vmmtest(void)
         __asm__ volatile ("sti" ::: "memory");
 
     if (passed)
-        terminal_writeline("VMM TEST: PASS (mapping, translation, access, unmap, 32-page batch, 8 reuse cycles, page-table reclamation).");
+    {
+        terminal_writeline(
+            "VMM TEST: PASS (mapping, translation, access, unmap, 32-page batch, 8 reuse cycles, page-table reclamation)."
+        );
+    }
     else
-        terminal_writeline("VMM TEST: FAIL (reboot before rerunning; inspect PMM free-page count).");
+    {
+        terminal_writeline(
+            "VMM TEST: FAIL (reboot before rerunning; inspect PMM free-page count)."
+        );
+    }
 }
 
 static void command_threads(void)
 {
     size_t count = scheduler_get_task_count();
+
     terminal_writeline("PID    STATE      NAME");
 
     for (size_t i = 0; i < count; ++i)
     {
         task_info_t info;
+
         if (!scheduler_get_task_info(i, &info))
             continue;
 
         print_number(info.pid);
         terminal_write("      ");
-        if (info.state == TASK_RUNNING) terminal_write("RUNNING    ");
-        else if (info.state == TASK_READY) terminal_write("READY      ");
-        else if (info.state == TASK_SLEEPING) terminal_write("SLEEPING   ");
-        else if (info.state == TASK_DEAD) terminal_write("DEAD       ");
-        else terminal_write("UNUSED     ");
+
+        if (info.state == TASK_RUNNING)
+            terminal_write("RUNNING    ");
+        else if (info.state == TASK_READY)
+            terminal_write("READY      ");
+        else if (info.state == TASK_SLEEPING)
+            terminal_write("SLEEPING   ");
+        else if (info.state == TASK_DEAD)
+            terminal_write("DEAD       ");
+        else
+            terminal_write("UNUSED     ");
+
         terminal_writeline(info.name);
     }
 }
@@ -626,6 +732,7 @@ static void command_threads(void)
 static void command_schedtest(void)
 {
     int result = schedtest_start();
+
     if (result > 0)
         terminal_writeline("Started three scheduler test workers.");
     else if (result == 0)
@@ -637,7 +744,9 @@ static void command_schedtest(void)
 static void command_userdemo(void)
 {
     int pid = user_process_start_demo();
-    if (pid < 0) {
+
+    if (pid < 0)
+    {
         terminal_writeline("Could not start the Ring 3 demo process.");
         return;
     }
@@ -649,18 +758,22 @@ static void command_userdemo(void)
 
 static void command_schedreport(void)
 {
-    if (!schedtest_is_running()) {
+    if (!schedtest_is_running())
+    {
         terminal_writeline("Run 'schedtest' first.");
         return;
     }
 
     terminal_writeline("Scheduler worker iterations:");
+
     terminal_write("  test-fast:   ");
     print_number(schedtest_get_counter(0));
     terminal_putchar('\n');
+
     terminal_write("  test-medium: ");
     print_number(schedtest_get_counter(1));
     terminal_putchar('\n');
+
     terminal_write("  test-slow:   ");
     print_number(schedtest_get_counter(2));
     terminal_putchar('\n');
@@ -686,11 +799,14 @@ static void command_meminfo(void)
     print_number(usable_bytes);
     terminal_writeline("");
 
-    if (pmm_get_total_memory() != 0) {
+    if (pmm_get_total_memory() != 0)
+    {
         terminal_write("  PMM free memory: ");
         print_number(pmm_get_free_memory() / (1024 * 1024));
         terminal_writeline(" MiB");
-    } else {
+    }
+    else
+    {
         terminal_writeline("  PMM free memory: unavailable");
     }
 }
@@ -767,20 +883,33 @@ void shell_execute(const char *command)
     else if (string_equals(command, "snake"))
     {
         if (!framebuffer_is_available())
-            terminal_writeline("Snake requires a framebuffer. Check GRUB gfxpayload settings.");
+        {
+            terminal_writeline(
+                "Snake requires a framebuffer. Check GRUB gfxpayload settings."
+            );
+        }
         else
+        {
             apps_launch_snake();
+        }
     }
 
     else if (string_equals(command, "stopwatch"))
     {
         if (!framebuffer_is_available())
-            terminal_writeline("Stopwatch requires a framebuffer. Check GRUB gfxpayload settings.");
+        {
+            terminal_writeline(
+                "Stopwatch requires a framebuffer. Check GRUB gfxpayload settings."
+            );
+        }
         else
+        {
             apps_launch_stopwatch();
+        }
     }
 
-    else if (string_equals(command, "dashboard") || string_equals(command, "cpugraph"))
+    else if (string_equals(command, "dashboard") ||
+             string_equals(command, "cpugraph"))
     {
         if (!framebuffer_is_available())
             terminal_writeline("Dashboard requires a framebuffer.");
@@ -788,7 +917,8 @@ void shell_execute(const char *command)
             apps_launch_dashboard();
     }
 
-    else if (string_equals(command, "files") || string_equals(command, "fileman"))
+    else if (string_equals(command, "files") ||
+             string_equals(command, "fileman"))
     {
         if (!framebuffer_is_available())
             terminal_writeline("File manager requires a framebuffer.");
@@ -803,14 +933,21 @@ void shell_execute(const char *command)
     }
 
     else if (string_equals(command, "close"))
-        terminal_writeline("Close the active application with ESC or its red X button.");
+    {
+        terminal_writeline(
+            "Close the active application with ESC or its red X button."
+        );
+    }
 
-    else if (command[0] == 'e' && command[1] == 'c' &&
-             command[2] == 'h' && command[3] == 'o' &&
+    else if (command[0] == 'e' &&
+             command[1] == 'c' &&
+             command[2] == 'h' &&
+             command[3] == 'o' &&
              (command[4] == ' ' || command[4] == '\0'))
     {
         command_echo(skip_spaces(command + 4));
     }
+
     else
     {
         terminal_write("Unknown command: ");
@@ -842,13 +979,16 @@ static void shell_wait_for_event(void)
 {
     __asm__ volatile ("cli" ::: "memory");
 
-    if (!keyboard_has_input()) {
+    if (!keyboard_has_input())
+    {
         scheduler_idle_begin();
         __asm__ volatile ("sti; hlt" ::: "memory");
         scheduler_idle_end();
     }
     else
+    {
         __asm__ volatile ("sti" ::: "memory");
+    }
 }
 
 /* Shell initialization */
@@ -870,10 +1010,8 @@ void shell_run(void)
 
         while (1)
         {
-            /* Check the mouse before processing keyboard input. */
             shell_check_mouse_scroll();
 
-            /* Sleep until an interrupt arrives when no key is queued. */
             if (!keyboard_has_input())
             {
                 shell_wait_for_event();

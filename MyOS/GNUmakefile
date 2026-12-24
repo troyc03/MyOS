@@ -144,6 +144,11 @@ build/user_demo.elf: build/user_start.o build/user_runtime.o build/user_demo_app
 		build/user_start.o build/user_demo_app.o build/user_runtime.o
 build/user_program.o: build/user_demo.elf
 	cd build && $(LD) -r -b binary user_demo.elf -o user_program.o
+build/hello.elf: user/hello.c user/user.ld
+	gcc -ffreestanding -fno-pie -no-pie -mno-red-zone -m64 -O2 -c user/hello.c -o build/hello.o
+	ld -n -T user/user.ld -nostdlib build/hello.o -o build/hello.elf
+	cp build/hello.elf iso_root/boot/hello.elf
+
 
 $(KERNEL): $(OBJECTS) linker.ld | build
 	$(LD) $(LDFLAGS) -T linker.ld -o $@ $(OBJECTS)
