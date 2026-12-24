@@ -145,7 +145,7 @@ static void command_about(void)
 
 static void command_version(void)
 {
-    terminal_writeline("MyOS version 0.84");
+    terminal_writeline("MyOS version 0.8");
 }
 
 static void command_whoami(void)
@@ -435,7 +435,7 @@ static void command_neofetch(void)
     terminal_write("                               Timer: ");
     print_number(TIMER_FREQUENCY);
     terminal_writeline(" Hz PIT");
-    terminal_writeline("                               Shell: MyOS-bash 0.5.0");
+    terminal_writeline("                               Shell: MyOS-bash 0.8.0");
     terminal_writeline("                               Display: VGA text mode");
 }
 
